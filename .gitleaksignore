@@ -1,0 +1,5 @@
+# Geprüfte Fehlalarme von gitleaks. Nur Einträge aufnehmen, die sicher kein Geheimnis sind.
+# Tastenkürzel-Texte (keys: "Strg+Umschalt+F") im ersten Commit, seit dem dritten Commit entfernt
+cc95b10505a6d6838fb31d1a24e8565c306cf1a2:tools/munz-ssh/src/overlays/Palette.tsx:generic-api-key:62
+cc95b10505a6d6838fb31d1a24e8565c306cf1a2:tools/munz-ssh/src/overlays/Palette.tsx:generic-api-key:63
+cc95b10505a6d6838fb31d1a24e8565c306cf1a2:tools/munz-ssh/src/overlays/Palette.tsx:generic-api-key:86

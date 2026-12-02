@@ -10,6 +10,7 @@ import { loadTerminals, openSftp, openTerminal, splitPane } from "../tabs";
 import { DESIGNS } from "../theme";
 import { saveSettings } from "../settings/settingsSave";
 import { t } from "../i18n";
+import { hint } from "../shortcuts";
 
 interface Cmd {
   id: string;
@@ -58,9 +59,9 @@ function PaletteBody(props: { state: PaletteState; closing: boolean }) {
       const tx = activeTab;
       const f = tx.focus!;
       list.push(
-        { id: "split-r", label: t("overlays.palette.rechts_teilen_mit_anderem_server"), icon: "splitRow", keys: "Alt+Umschalt+Plus", run: () => set({ palette: { mode: "split", tabId: tx.id, paneId: f, dir: "row" } }) },
-        { id: "split-d", label: t("overlays.palette.unten_teilen_mit_anderem_server"), icon: "splitCol", keys: "Alt+Umschalt+Minus", run: () => set({ palette: { mode: "split", tabId: tx.id, paneId: f, dir: "col" } }) },
-        { id: "search", label: t("overlays.palette.im_terminal_suchen"), icon: "search", keys: "Strg+Umschalt+F", run: () => void import("../term/TerminalTab").then((m) => m.openSearch(tx.id)) },
+        { id: "split-r", label: t("overlays.palette.rechts_teilen_mit_anderem_server"), icon: "splitRow", keys: hint("splitRight"), run: () => set({ palette: { mode: "split", tabId: tx.id, paneId: f, dir: "row" } }) },
+        { id: "split-d", label: t("overlays.palette.unten_teilen_mit_anderem_server"), icon: "splitCol", keys: hint("splitDown"), run: () => set({ palette: { mode: "split", tabId: tx.id, paneId: f, dir: "col" } }) },
+        { id: "search", label: t("overlays.palette.im_terminal_suchen"), icon: "search", keys: hint("termSearch"), run: () => void import("../term/TerminalTab").then((m) => m.openSearch(tx.id)) },
         { id: "log", label: pane?.log ? t("overlays.palette.mitschnitt_beenden") : t("overlays.palette.mitschnitt_starten"), icon: "record", run: () => void loadTerminals().then((m) => m.toggleLog(f)) },
         { id: "bcast", label: tx.broadcast.open ? t("overlays.palette.broadcast_schliessen") : t("overlays.palette.broadcast_oeffnen"), icon: "broadcast", run: () => void import("../term/TerminalTab").then((m) => m.toggleBroadcast(tx.id)) },
       );
@@ -83,7 +84,7 @@ function PaletteBody(props: { state: PaletteState; closing: boolean }) {
       })),
       { id: "export", label: t("overlays.palette.exportieren_datei_fuer_einen_anderen"), icon: "upload", run: () => set({ backup: "export" }) },
       { id: "import", label: t("overlays.palette.importieren"), icon: "download", run: () => set({ backup: "import" }) },
-      { id: "lock", label: t("overlays.palette.tresor_sperren"), icon: "lock", keys: "Strg+Umschalt+L", run: () => void api.vaultLock() },
+      { id: "lock", label: t("overlays.palette.tresor_sperren"), icon: "lock", keys: hint("lock"), run: () => void api.vaultLock() },
     );
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
