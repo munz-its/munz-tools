@@ -176,7 +176,7 @@ function WerkbankSide() {
       ))}
       <WerkbankGroups />
       <div className="foot">
-        <button className="nav" onClick={() => void api.vaultLock()} title="Strg+Umschalt+L" data-nav="lock">
+        <button className="nav" onClick={() => void api.vaultLock()} title={hint("lock")} data-nav="lock">
           <Icon name="lock" size={16} />{t("shell.shell.sperren")}</button>
       </div>
     </aside>
@@ -243,7 +243,7 @@ function SideNav(props: { design: "konsole" | "glass" | "win11" }) {
     </button>
   );
   const lock = (
-    <button className="nav" onClick={() => void api.vaultLock()} title="Strg+Umschalt+L" data-nav="lock">
+    <button className="nav" onClick={() => void api.vaultLock()} title={hint("lock")} data-nav="lock">
       <Icon name="lock" size={props.design === "win11" ? 17 : 16} />{t("shell.shell.sperren")}</button>
   );
   return (

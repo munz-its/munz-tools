@@ -25,8 +25,14 @@ UsePAM no
 PermitRootLogin no
 StrictModes no
 PidFile $DIR/sshd.pid
-Subsystem sftp internal-sftp
+# umask 0000: die Tests ändern Dateien des Testnutzers auch ohne root direkt
+Subsystem sftp internal-sftp -u 0000
 CFG
 [ -f sshd.pid ] && kill "$(cat sshd.pid)" 2>/dev/null || true
 /usr/sbin/sshd -f sshd_config -E "$DIR/sshd.log"
+# Die Tests laufen auf GitHub ohne root: Test-Keys (nur Testdaten) für alle lesbar machen
+chmod a+r user_ed25519 user_rsa
+chmod a+rx "$DIR"
+# Ein Test legt Dateien direkt im Home des Testnutzers an (nur auf dieser Testmaschine)
+chmod 777 /home/tester
 echo "Testserver läuft auf 127.0.0.1:2222"
