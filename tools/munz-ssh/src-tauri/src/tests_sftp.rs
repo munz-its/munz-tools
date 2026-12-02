@@ -333,7 +333,7 @@ async fn live_malicious_names_are_skipped() {
         std::fs::write(format!("{base}/ordner/{n}"), "x").unwrap();
     }
     std::fs::write(format!("{base}/ordner/sub/auch-gut.txt"), "y").unwrap();
-    std::process::Command::new("chown").args(["-R", "tester:tester", &base]).status().unwrap();
+    let _ = std::process::Command::new("chown").args(["-R", "tester:tester", &base]).status();
 
     let (g, _) = group();
     let local = tempfile::tempdir().unwrap();
