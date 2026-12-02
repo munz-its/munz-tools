@@ -166,7 +166,7 @@ jobs:
           node e2e/settings.mjs
       - name: Bilder bei Fehlern
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-shots
           path: tools/munz-ssh/e2e/shots
