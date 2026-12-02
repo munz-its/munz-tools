@@ -43,7 +43,7 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Version, Changelog, Tag und Schlüssel prüfen
         env:
           VERSION: ${{ inputs.version }}
@@ -88,7 +88,7 @@ jobs:
       VERSION: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Secrets vorhanden
         env:
           HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH != '' }}
