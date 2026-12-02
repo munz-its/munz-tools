@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Fehler melden / Bug report
+description: Etwas funktioniert nicht wie erwartet / Something does not work as expected
+labels: ["fehler"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Sicherheitslücken bitte nicht hier melden, siehe SECURITY.md. / Do not report vulnerabilities here, see SECURITY.md.
+        Bitte keine Passwörter, Keys, Hostnamen oder IP-Adressen posten. / Please do not post passwords, keys, hostnames or IP addresses.
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool
+      options:
+        - Munz SSH
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Einstellungen → Info / Settings → About
+      placeholder: "1.1.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows
+      placeholder: "Windows 11 24H2"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Schritte / Steps
+      description: Was hast du gemacht? / What did you do?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Erwartet und tatsächlich / Expected and actual
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Einstellungen → Info → Logs öffnen. Bitte vorher prüfen, ob etwas Privates darin steht. / Settings → About → Open logs. Check for private data first.
+      render: text

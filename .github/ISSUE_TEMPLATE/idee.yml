@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Idee / Feature request
+description: Vorschlag für eine neue Funktion / Suggest a new feature
+labels: ["idee"]
+body:
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool
+      options:
+        - Munz SSH
+        - Neues Tool / New tool
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Was möchtest du erreichen? / What do you want to achieve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Vorschlag / Proposal

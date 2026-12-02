@@ -1,0 +1,35 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Rechte für das Hauptfenster",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "clipboard-manager:allow-read-text",
+    "clipboard-manager:allow-write-text",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://*"
+        },
+        {
+          "url": "http://*"
+        },
+        {
+          "url": "mailto:support@munz-its.de"
+        }
+      ]
+    },
+    "opener:allow-reveal-item-in-dir",
+    "core:window:allow-show",
+    "core:window:allow-set-background-color",
+    "core:window:allow-set-theme",
+    "updater:default",
+    "process:allow-restart"
+  ]
+}

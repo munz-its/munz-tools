@@ -1,0 +1,57 @@
+﻿{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Munz SSH",
+  "version": "1.1.0",
+  "identifier": "de.munzits.munzssh",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Munz SSH",
+        "width": 1320,
+        "height": 820,
+        "minWidth": 900,
+        "minHeight": 560,
+        "center": true,
+        "theme": "Dark",
+        "transparent": true,
+        "dragDropEnabled": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "targets": [],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkzMTkxRDcwRERFNUFEMEUKUldRT3JlWGRjQjBaazZURDVrdXNNdVdWdXBUdE9SN0VLWDF2TThiNVozM2FGdTN5N2c2bEs4cDcK",
+      "endpoints": [
+        "https://tools.munz-its.de/updates/munz-ssh/latest.json"
+      ],
+      "windows": {
+        "installMode": "quiet"
+      }
+    }
+  }
+}
+
+

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Standardregeln von gitleaks. Testschlüssel werden zur Laufzeit erzeugt und liegen nicht im Repo.
+[extend]
+useDefault = true

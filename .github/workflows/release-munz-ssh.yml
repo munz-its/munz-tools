@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Neue Version von Munz SSH bauen und veröffentlichen.
+#
+# Start: Actions, "Release Munz SSH", "Run workflow", Version und kurze Notizen (Deutsch und Englisch).
+# Ablauf:
+#   1. Prüfungen: Version in package.json, Cargo.toml und tauri.conf.json gleich der Eingabe,
+#      Eintrag in CHANGELOG.md, Tag noch frei, öffentlicher Updater-Schlüssel eingetragen
+#   2. Alle Tests aus ci.yml
+#   3. Freigabe durch Mert (Environment "release"), dann Build auf Windows: Installer, Update-Signatur
+#   4. GitHub-Release munz-ssh-v<version> mit Installer, .sig und SHA256SUMS
+#   5. Website-Deploy im privaten Website-Repo starten (Ziel aus der Variable WEBSITE_REPO)
+#
+# Secrets im Environment "release":
+#   TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH, TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH_PASSWORD, WEBSITE_DISPATCH_TOKEN
+# Variable im Repo: WEBSITE_REPO (owner/name)
+name: Release Munz SSH
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, z. B. 1.1.0"
+        required: true
+      notes_de:
+        description: "Was ist neu (Deutsch, kurz, erscheint in der App)"
+        required: true
+      notes_en:
+        description: "What's new (English, short, shown in the app)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-munz-ssh
+  cancel-in-progress: false
+
+env:
+  TOOL: munz-ssh
+  TOOL_DIR: tools/munz-ssh
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version, Changelog, Tag und Schlüssel prüfen
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Version muss die Form 1.2.3 haben"; exit 1; }
+          cd "$TOOL_DIR"
+          pkg=$(jq -r .version package.json)
+          conf=$(jq -r .version src-tauri/tauri.conf.json)
+          cargo=$(grep -m1 '^version = ' src-tauri/Cargo.toml | cut -d'"' -f2)
+          if [ "$pkg" != "$VERSION" ] || [ "$conf" != "$VERSION" ] || [ "$cargo" != "$VERSION" ]; then
+            echo "::error::Versionen weichen ab: package.json $pkg, tauri.conf.json $conf, Cargo.toml $cargo, Eingabe $VERSION"
+            exit 1
+          fi
+          grep -qE "^## $VERSION\b" CHANGELOG.md || { echo "::error::CHANGELOG.md hat keinen Eintrag für $VERSION"; exit 1; }
+          if grep -q MUNZ_UPDATER_PUBKEY src-tauri/tauri.conf.json; then
+            echo "::error::Öffentlicher Updater-Schlüssel fehlt in $TOOL_DIR/src-tauri/tauri.conf.json"
+            exit 1
+          fi
+          if gh release view "$TOOL-v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TOOL-v$VERSION gibt es schon"
+            exit 1
+          fi
+
+  tests:
+    needs: checks
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: tests
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: tools/munz-ssh
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Secrets vorhanden
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH != '' }}
+          HAS_PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH_PASSWORD != '' }}
+        run: |
+          if ($env:HAS_KEY -ne 'true' -or $env:HAS_PASS -ne 'true') {
+            throw "Secrets TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH und TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH_PASSWORD fehlen im Environment release"
+          }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/munz-ssh/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/munz-ssh/src-tauri
+      - run: npm ci
+      - name: Installer bauen und für den Updater signieren
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH_PASSWORD }}
+        run: npx tauri build --config src-tauri/tauri.release.conf.json --bundles nsis
+      - name: Dateien für das Release
+        run: |
+          $v = $env:VERSION
+          $exe = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter "*_$($v)_x64-setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Installer nicht gefunden" }
+          if (-not (Test-Path "$($exe.FullName).sig")) { throw "Update-Signatur fehlt. Stimmen die Secrets?" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          $name = "munz-ssh-$v-setup.exe"
+          Copy-Item $exe.FullName "out/$name"
+          Copy-Item "$($exe.FullName).sig" "out/$name.sig"
+          $hash = (Get-FileHash "out/$name" -Algorithm SHA256).Hash.ToLower()
+          # Format wie sha256sum, LF als Zeilenende
+          [IO.File]::WriteAllText("$PWD/out/SHA256SUMS", "$hash  $name`n")
+          Write-Host "SHA-256 $hash"
+      - name: GitHub-Release anlegen
+        env:
+          NOTES_DE: ${{ inputs.notes_de }}
+          NOTES_EN: ${{ inputs.notes_en }}
+        run: |
+          $v = $env:VERSION
+          $hash = (Get-Content out/SHA256SUMS).Split(' ')[0]
+          $url = "https://github.com/$($env:GITHUB_REPOSITORY)/blob/munz-ssh-v$v/tools/munz-ssh/CHANGELOG.md"
+          $body = @"
+          ## Deutsch
+          $($env:NOTES_DE)
+
+          ## English
+          $($env:NOTES_EN)
+
+          ## Details
+          Changelog: $url
+          SHA-256 (munz-ssh-$v-setup.exe): $hash
+          "@
+          Set-Content -Path out/notes.md -Value $body -Encoding utf8
+          gh release create "munz-ssh-v$v" "out/munz-ssh-$v-setup.exe" "out/munz-ssh-$v-setup.exe.sig" "out/SHA256SUMS" `
+            --title "Munz SSH $v" --notes-file out/notes.md --target $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw "Release konnte nicht angelegt werden" }
+
+  website:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Website-Deploy starten
+        env:
+          TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
+          WEBSITE_REPO: ${{ vars.WEBSITE_REPO }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [ -n "$TOKEN" ] || { echo "::error::Secret WEBSITE_DISPATCH_TOKEN fehlt im Environment release"; exit 1; }
+          [ -n "$WEBSITE_REPO" ] || { echo "::error::Variable WEBSITE_REPO fehlt"; exit 1; }
+          body=$(jq -nc --arg v "$VERSION" '{ref: "main", inputs: {tool: "munz-ssh", version: $v}}')
+          code=$(curl -sS -o /tmp/resp.txt -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$WEBSITE_REPO/actions/workflows/deploy.yml/dispatches" -d "$body")
+          if [ "$code" != "204" ]; then
+            echo "::error::Website-Deploy nicht gestartet (HTTP $code)"
+            cat /tmp/resp.txt
+            exit 1
+          fi
+          echo "Munz SSH $VERSION ist veröffentlicht, der Website-Deploy läuft im Website-Repo."

@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Prüfungen für jeden Pull Request und jeden Push nach main. Läuft ohne Secrets.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Der Release-Workflow ruft dieselben Prüfungen auf
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Jeder Commit im Pull Request braucht ein Signed-off-by (Developer Certificate of Origin)
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Signed-off-by prüfen
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            if ! git log -1 --format=%B "$c" | grep -qE '^Signed-off-by: .+ <.+@.+>$'; then
+              echo "::error::Commit $(git log -1 --format='%h %s' "$c") hat kein Signed-off-by (git commit -s)"
+              missing=1
+            fi
+          done
+          exit $missing
+
+  # Geheimnisse im gesamten Verlauf suchen
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.24.3 \
+            git --redact --no-banner -v --config /repo/.gitleaks.toml /repo
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/munz-ssh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/munz-ssh/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Typprüfung und Build
+        run: npm run build
+      - name: Lint
+        run: npm run lint
+      - name: Sprachdateien (gleiche Schlüssel in de und en)
+        run: npm run check:i18n
+      - name: npm audit
+        run: npm audit --omit=dev --audit-level=high
+      - name: Lizenzen aller ausgelieferten Pakete (npm und Rust)
+        run: npm run check:licenses
+      - name: Fremdlizenzen der Info-Seite aktuell
+        run: |
+          npm run licenses
+          git diff --exit-code -- src/settings/third-party.json || {
+            echo "::error::src/settings/third-party.json ist veraltet. Lokal npm run licenses ausführen und einchecken."
+            exit 1
+          }
+
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/munz-ssh/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - name: Systempakete für Tauri und den SSH-Testserver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev librsvg2-dev openssh-server
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/munz-ssh/src-tauri
+      - name: Platzhalter für die Oberfläche (Tauri erwartet dist/)
+        run: mkdir -p ../dist && echo '<!doctype html>' > ../dist/index.html
+      - name: SSH-Testserver starten
+        run: sudo bash ../scripts/test-sshd.sh
+      - name: Tests
+        env:
+          MUNZ_TEST_SSH_PORT: "2222"
+        run: cargo test --locked
+      - name: cargo audit
+        run: |
+          cargo install cargo-audit --locked --quiet
+          cargo audit
+      - name: Lizenzen der Rust-Pakete (cargo deny)
+        run: |
+          cargo install cargo-deny --locked --quiet
+          cargo deny check licenses
+
+  # Oberflächentests mit tauri-driver unter Xvfb (Linux-Fassung der App, ohne Windows Hello)
+  e2e:
+    runs-on: ubuntu-22.04
+    # Bis der erste Lauf auf GitHub grün ist, blockiert dieser Job nicht
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: tools/munz-ssh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Systempakete
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev librsvg2-dev \
+            openssh-server webkit2gtk-driver xvfb
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/munz-ssh/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/munz-ssh/src-tauri
+      - run: npm ci
+      - name: App bauen (Debug, lädt die Oberfläche vom Vite-Server)
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml
+      - name: tauri-driver
+        run: cargo install tauri-driver --locked
+      - name: Testserver und Testdaten
+        run: |
+          sudo bash scripts/test-sshd.sh
+          sudo bash scripts/e2e-fixtures.sh
+      - name: Tests
+        env:
+          MUNZ_APP: ${{ github.workspace }}/tools/munz-ssh/src-tauri/target/debug/munz-ssh
+        run: |
+          npx vite --port 1420 --strictPort > /tmp/vite.log 2>&1 &
+          Xvfb :99 -screen 0 1400x900x24 > /dev/null 2>&1 &
+          export DISPLAY=:99
+          tauri-driver > /tmp/tauri-driver.log 2>&1 &
+          sleep 5
+          node e2e/run.mjs
+          node e2e/designs.mjs
+          rm -rf "$HOME/.local/share/de.munzits.munzssh"
+          node e2e/settings.mjs
+      - name: Bilder bei Fehlern
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-shots
+          path: tools/munz-ssh/e2e/shots

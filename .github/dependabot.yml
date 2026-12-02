@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-only
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /tools/munz-ssh
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+    commit-message:
+      prefix: "munz-ssh"
+  - package-ecosystem: cargo
+    directory: /tools/munz-ssh/src-tauri
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
+    commit-message:
+      prefix: "munz-ssh"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "ci"

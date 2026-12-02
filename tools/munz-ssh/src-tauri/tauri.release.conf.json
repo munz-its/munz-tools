@@ -1,0 +1,21 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "publisher": "Munz IT Service",
+    "copyright": "Copyright (C) 2026 Munz IT Service, GPL-3.0-only",
+    "homepage": "https://tools.munz-its.de/munz-ssh",
+    "license": "GPL-3.0-only",
+    "licenseFile": "../../../LICENSE",
+    "shortDescription": "SSH- und SFTP-Client für Windows",
+    "longDescription": "Munz SSH aus Munz Tools: SSH-Terminal, SFTP, Tunnel, Sync und Tresor mit Windows Hello. Open Source unter GPL-3.0-only.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["German", "English"],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}
