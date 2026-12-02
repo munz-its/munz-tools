@@ -97,7 +97,7 @@ jobs:
           if ($env:HAS_KEY -ne 'true' -or $env:HAS_PASS -ne 'true') {
             throw "Secrets TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH und TAURI_SIGNING_PRIVATE_KEY_MUNZ_SSH_PASSWORD fehlen im Environment release"
           }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
