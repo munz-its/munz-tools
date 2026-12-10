@@ -5,6 +5,8 @@ import {
   errorText,
   type Activity,
   type HostKeyPrompt,
+  type KexEvent,
+  type PqcWarning,
   type Library,
   type SessionState,
   type Server,
@@ -43,6 +45,8 @@ export interface Pane {
   log: { path: string; started: number } | null;
   /** Zuletzt gespeicherter Mitschnitt */
   savedLog: string | null;
+  /** Ausgehandelter Schlüsseltausch der laufenden Verbindung */
+  kex?: KexEvent | null;
 }
 
 /** Aufteilung eines Tabs: row = nebeneinander, col = untereinander. */
@@ -110,6 +114,8 @@ interface AppStore {
   activeTab: string | null;
   tabs: Tab[];
   hostPrompts: HostKeyPrompt[];
+  /** Offene Warnungen zum klassischen Schlüsseltausch, eine pro Server */
+  pqcWarnings: PqcWarning[];
   toasts: Toast[];
   /** `address`: vorbelegte Adresse für einen neuen Server, z. B. "root@host:2222" */
   editor: { serverId: string | null; address?: string } | null;
@@ -153,6 +159,7 @@ export const useStore = create<AppStore>((set, get) => ({
   activeTab: null,
   tabs: [],
   hostPrompts: [],
+  pqcWarnings: [],
   toasts: [],
   editor: null,
   palette: null,

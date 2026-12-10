@@ -466,6 +466,19 @@ function StatusBar(props: { tab: Tab }) {
               {pane.cols} x {pane.rows}
             </span>
           )}
+          {live && pane.kex && (
+            <span
+              className={`kex${pane.kex.pqc ? "" : " classic"}`}
+              data-kex={pane.kex.pqc ? "pqc" : "classic"}
+              title={t(pane.kex.pqc ? "term.terminalTab.kex_pqc_hinweis" : "term.terminalTab.kex_klassisch_hinweis", {
+                kex: pane.kex.kex,
+                cipher: pane.kex.cipher,
+                host_key: pane.kex.host_key,
+              })}
+            >
+              {pane.kex.pqc ? t("term.terminalTab.kex_pqc") : t("term.terminalTab.kex_klassisch")}
+            </span>
+          )}
           {!live && <span>{t("term.terminalTab.getrennt")}</span>}
         </>
       )}

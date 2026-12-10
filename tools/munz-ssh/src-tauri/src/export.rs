@@ -88,6 +88,9 @@ pub struct ExportData {
     pub key_refs: HashMap<String, String>,
     #[serde(default)]
     pub known_hosts: Vec<KnownHost>,
+    /// Stand des Schlüsseltauschs (PQC oder klassisch, gelesene Warnungen). Fehlt in Exporten vor 2.0.0
+    #[serde(default)]
+    pub kex_hosts: Vec<crate::pqc::KexHost>,
     #[serde(default)]
     pub snippets: Vec<Snippet>,
     #[serde(default)]
@@ -207,6 +210,7 @@ pub fn collect(d: &VaultData, settings: &Settings, parts: Parts, version: &str) 
     }
     if parts.known_hosts {
         out.known_hosts = d.known_hosts.clone();
+        out.kex_hosts = d.kex_hosts.clone();
     }
     if parts.settings {
         out.settings = Some(settings.clone());
@@ -654,6 +658,14 @@ pub fn merge(d: &mut VaultData, src: &ExportData, parts: Parts, decisions: &Hash
                         r.skipped += 1;
                     }
                 }
+            }
+        }
+        // Stand des Schlüsseltauschs nur ergänzen, nie überschreiben. Der Stand auf diesem PC
+        // ist mindestens so aktuell. Fehlt er, übernimmt der Import auch "hatte schon PQC",
+        // damit ein späterer Rückfall erkannt wird.
+        for k in &src.kex_hosts {
+            if !d.kex_hosts.iter().any(|e| lc(&e.host) == lc(&k.host) && e.port == k.port) {
+                d.kex_hosts.push(k.clone());
             }
         }
     }

@@ -8,7 +8,7 @@ import { Select } from "../ui/Select";
 import { useStore } from "../store";
 import { openTerminal } from "../tabs";
 import { LogsDrawer, type LogTarget } from "./LogsDrawer";
-import { bytes, ensureMonListener, num, pct, unitName, uptime, useMon, warnings, type MonState } from "./monitor";
+import { bytes, ensureMonListener, kexOf, num, pct, refreshKex, unitName, uptime, useKex, useMon, warnings, type MonState } from "./monitor";
 import { t, locale } from "../i18n";
 
 const ALL = "__all__";
@@ -19,6 +19,13 @@ export function StatusView() {
   const settings = useStore((s) => s.settings);
   const unlocked = useStore((s) => !!s.status?.unlocked);
   const byId = useMon((s) => s.byId);
+  // Stand des Schlüsseltauschs nachladen. Die Status-Verbindungen tragen ihn selbst ein.
+  useEffect(() => {
+    if (!unlocked) return;
+    refreshKex();
+    const id = window.setInterval(refreshKex, 30_000);
+    return () => window.clearInterval(id);
+  }, [unlocked]);
   const [group, setGroup] = useState<string>(ALL);
   const [open, setOpen] = useState<string | null>(null);
   const [pick, setPick] = useState(false);
@@ -145,7 +152,8 @@ function Bar(props: { value: number | null; label: string; sub?: string }) {
 function MonRow(props: { server: Server; st: MonState | undefined; open: boolean; onToggle: () => void; onLogs: (t: LogTarget) => void }) {
   const { server: s, st } = props;
   const d = st?.data ?? null;
-  const warn = d ? warnings(d, s) : [];
+  const kex = useKex((k) => kexOf(k.list, s));
+  const warn = d ? warnings(d, s, kex) : [];
   const mem = d ? pct(d.mem_used, d.mem_total) : null;
   const disk = d?.disks.length ? d.disks.reduce((a, b) => (pct(b.used, b.size) > pct(a.used, a.size) ? b : a)) : null;
   const dot = !st || st.state === "connecting" ? "wait" : st.state === "error" ? "bad" : warn.some((w) => w.level === "bad") ? "bad" : warn.length ? "warn" : "ok";

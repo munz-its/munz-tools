@@ -6,6 +6,7 @@ mod updater;
 mod commands_p3;
 mod commands_sftp;
 mod creds;
+mod dpapi;
 mod edit;
 mod effects;
 mod error;
@@ -16,6 +17,7 @@ mod hello;
 mod localfs;
 mod migrate;
 mod monitor;
+mod pqc;
 mod session;
 mod settings;
 mod safename;
@@ -158,6 +160,8 @@ pub fn run() {
             commands::key_rename,
             commands::key_delete,
             commands::known_host_delete,
+            commands::kex_hosts,
+            commands::pqc_warning_ack,
             commands::ssh_connect,
             commands::ssh_write,
             commands::ssh_resize,

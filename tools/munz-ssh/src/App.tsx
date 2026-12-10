@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, type HostKeyPrompt, type LockEvent } from "./api";
+import { api, type HostKeyPrompt, type LockEvent, type PqcWarning } from "./api";
 import { showWindow } from "./boot";
 import { LockScreen, SetupScreen } from "./gate/Gate";
 import { HostEditor } from "./overlays/HostEditor";
 import { HostKeyDialog } from "./overlays/HostKeyDialog";
+import { PqcWarningDialog } from "./overlays/PqcWarningDialog";
 import { KeyImport } from "./overlays/KeyImport";
 import { MigrateWizard } from "./overlays/MigrateWizard";
 import { ConfirmDialog, Toasts } from "./overlays/Modal";
@@ -98,6 +99,7 @@ export default function App() {
           backup: null,
           snippetRun: null,
           hostPrompts: [],
+          pqcWarnings: [],
           confirmReq: null,
         });
       }),
@@ -119,6 +121,14 @@ export default function App() {
       listen<HostKeyPrompt>("hostkey-prompt", (e) => {
         const st = useStore.getState();
         st.set({ hostPrompts: [...st.hostPrompts, e.payload] });
+      }),
+      // Klassischer Schlüsseltausch: eine Warnung pro Server, auch wenn mehrere
+      // Verbindungen (Status, Tunnel, Sync) gleichzeitig zum selben Server aufgehen
+      listen<PqcWarning>("pqc-warning", (e) => {
+        const st = useStore.getState();
+        const w = e.payload;
+        const rest = st.pqcWarnings.filter((x) => !(x.host.toLowerCase() === w.host.toLowerCase() && x.port === w.port));
+        st.set({ pqcWarnings: [...rest, w] });
       }),
     ];
     return () => un.forEach((p) => void p.then((f) => f()));
@@ -269,6 +279,7 @@ export default function App() {
       <RunResults />
       <Palette />
       <HostKeyDialog />
+      <PqcWarningDialog />
       {backupUsed && (
         <Suspense fallback={null}>
           <BackupDialogs />

@@ -30,6 +30,65 @@ const HOST_KEY_ALGOS: &[Algorithm] = &[
     Algorithm::Rsa { hash: Some(HashAlg::Sha256) },
 ];
 
+/// Schlüsseltausch in fester Reihenfolge, unabhängig von den Vorgaben der Bibliothek.
+/// Zuerst die hybriden Post-Quanten-Verfahren. Sie verbinden ein PQC-Verfahren mit einem
+/// klassischen, sind also nie schwächer als der klassische Teil allein.
+/// sntrup761 deckt Server mit OpenSSH 9.0 bis 9.8 ab, die noch kein ML-KEM können.
+/// Danach klassisch wie bis 1.1.0 (X25519 und Diffie-Hellman mit SHA-2), damit ältere Router
+/// und NAS erreichbar bleiben. Gegen Quantenrechner hilft keins davon, dafür gibt es die Warnung.
+pub const KEX_ALGOS: &[russh::kex::Name] = &[
+    russh::kex::MLKEM768X25519_SHA256,
+    russh::kex::SNTRUP761X25519_SHA512,
+    russh::kex::SNTRUP761X25519_SHA512_OPENSSH,
+    russh::kex::MLKEM768NISTP256_SHA256,
+    russh::kex::MLKEM1024NISTP384_SHA384,
+    russh::kex::CURVE25519,
+    russh::kex::CURVE25519_PRE_RFC_8731,
+    russh::kex::DH_GEX_SHA256,
+    russh::kex::DH_G18_SHA512,
+    russh::kex::DH_G17_SHA512,
+    russh::kex::DH_G16_SHA512,
+    russh::kex::DH_G15_SHA512,
+    russh::kex::DH_G14_SHA256,
+    russh::kex::EXTENSION_SUPPORT_AS_CLIENT,
+    russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+];
+
+/// Hybride Post-Quanten-Verfahren aus `KEX_ALGOS`.
+const PQC_KEX: &[russh::kex::Name] = &[
+    russh::kex::MLKEM768X25519_SHA256,
+    russh::kex::SNTRUP761X25519_SHA512,
+    russh::kex::SNTRUP761X25519_SHA512_OPENSSH,
+    russh::kex::MLKEM768NISTP256_SHA256,
+    russh::kex::MLKEM1024NISTP384_SHA384,
+];
+
+/// `true`, wenn der Schlüsseltausch einen Post-Quanten-Anteil hat.
+pub fn is_pqc_kex(name: &str) -> bool {
+    PQC_KEX.iter().any(|n| n.as_ref() == name)
+}
+
+/// Was beim Schlüsseltausch ausgehandelt wurde. Nur Namen, keine Geheimnisse.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct KexInfo {
+    pub kex: String,
+    pub cipher: String,
+    pub host_key: String,
+    pub pqc: bool,
+}
+
+impl KexInfo {
+    fn from_names(n: &russh::Names) -> Self {
+        let kex = n.kex.as_ref().to_string();
+        Self {
+            pqc: is_pqc_kex(&kex),
+            kex,
+            cipher: n.client_cipher.as_ref().to_string(),
+            host_key: n.key.to_string(),
+        }
+    }
+}
+
 pub enum SessionCmd {
     Data(Vec<u8>),
     Resize(u32, u32),
@@ -82,6 +141,8 @@ pub trait SessionHost: Send + Sync + 'static {
     fn authenticated(&self);
     /// Fingerprint, den der Server gerade vorgezeigt hat.
     fn presented_key(&self, _fingerprint: &str) {}
+    /// Schlüsseltausch ist fertig (auch bei jedem späteren Neuverhandeln).
+    fn kex_negotiated(&self, _host: &str, _port: u16, _info: &KexInfo) {}
 }
 
 fn now_secs() -> i64 {
@@ -142,6 +203,16 @@ impl<H: SessionHost> client::Handler for Client<H> {
             added_at: now_secs(),
         }))
     }
+
+    async fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        names: &russh::Names,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.host.kex_negotiated(&self.hostname, self.port, &KexInfo::from_names(names));
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +248,11 @@ pub async fn connect<H: SessionHost>(host: Arc<H>, t: &Target) -> Result<Handle<
         keepalive_max: 3,
         // Größeres Fenster für schnelle Dateiübertragungen
         window_size: 8 * 1024 * 1024,
-        preferred: russh::Preferred { key: std::borrow::Cow::Borrowed(HOST_KEY_ALGOS), ..Default::default() },
+        preferred: russh::Preferred {
+            kex: std::borrow::Cow::Borrowed(KEX_ALGOS),
+            key: std::borrow::Cow::Borrowed(HOST_KEY_ALGOS),
+            ..Default::default()
+        },
         ..Default::default()
     });
     let handler = Client { host: host.clone(), hostname: t.host.clone(), port: t.port };
@@ -384,6 +459,7 @@ pub(crate) mod tests {
         asked: Mutex<Vec<HostKeyQuestion>>,
         out: Mutex<Vec<u8>>,
         statuses: Mutex<Vec<&'static str>>,
+        pub(crate) kex: Mutex<Vec<KexInfo>>,
     }
 
     impl TestHost {
@@ -394,6 +470,7 @@ pub(crate) mod tests {
                 asked: Mutex::new(vec![]),
                 out: Mutex::new(vec![]),
                 statuses: Mutex::new(vec![]),
+                kex: Mutex::new(vec![]),
             })
         }
         fn output_text(&self) -> String {
@@ -423,6 +500,9 @@ pub(crate) mod tests {
             true
         }
         fn authenticated(&self) {}
+        fn kex_negotiated(&self, _host: &str, _port: u16, info: &KexInfo) {
+            self.kex.lock().unwrap().push(info.clone());
+        }
     }
 
     pub(crate) fn port() -> Option<u16> {
@@ -572,5 +652,126 @@ pub(crate) mod tests {
         };
         let r = run(h, p, rx).await;
         assert!(r.unwrap_err().contains("fehlgeschlagen"));
+    }
+
+    // -----------------------------------------------------------------------
+    // Schlüsseltausch gegen einen russh-Server im selben Prozess.
+    // Läuft immer, auch ohne OpenSSH-Testserver.
+    // -----------------------------------------------------------------------
+
+    struct PwServer;
+    impl russh::server::Handler for PwServer {
+        type Error = russh::Error;
+        async fn auth_password(&mut self, _user: &str, password: &str) -> Result<russh::server::Auth, Self::Error> {
+            Ok(if password == "pw" { russh::server::Auth::Accept } else { russh::server::Auth::reject() })
+        }
+    }
+
+    /// Startet einen Server, der nur die angegebenen Schlüsseltausch-Verfahren kann.
+    async fn kex_server(kex: Vec<russh::kex::Name>) -> u16 {
+        use russh::keys::ssh_key::private::{Ed25519Keypair, PrivateKey};
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7u8; 32]));
+        let config = Arc::new(russh::server::Config {
+            keys: vec![key],
+            preferred: russh::Preferred { kex: std::borrow::Cow::Owned(kex), ..Default::default() },
+            ..Default::default()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let config = config.clone();
+                tokio::spawn(async move {
+                    if let Ok(s) = russh::server::run_stream(config, socket, PwServer).await {
+                        let _ = s.await;
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    async fn negotiate(server_kex: Vec<russh::kex::Name>) -> Result<KexInfo, String> {
+        let port = kex_server(server_kex).await;
+        let h = TestHost::new(true, vec![]);
+        let t = Target { host: "127.0.0.1".into(), port, username: "u".into(), auth: pw("pw") };
+        let handle = connect(h.clone(), &t).await?;
+        let _ = handle.disconnect(Disconnect::ByApplication, "", "de").await;
+        let k = h.kex.lock().unwrap();
+        assert!(!k.is_empty(), "kex_done wurde nicht aufgerufen");
+        Ok(k[0].clone())
+    }
+
+    /// Schutz gegen den Feature-Stolperstein in russh 0.66: Ohne die Features
+    /// kex-mlkem, kex-sntrup und kex-mlkem-nistp fehlen die Verfahren still.
+    #[test]
+    fn pqc_kex_compiled() {
+        for n in PQC_KEX {
+            assert!(russh::kex::ALL_KEX_ALGORITHMS.contains(&n), "{} fehlt in russh, Features prüfen", n.as_ref());
+            assert!(KEX_ALGOS.contains(n), "{} fehlt in KEX_ALGOS", n.as_ref());
+        }
+        // PQC immer vor dem ersten klassischen Verfahren
+        let first_classic = KEX_ALGOS.iter().position(|n| !is_pqc_kex(n.as_ref())).unwrap();
+        assert!(KEX_ALGOS[..first_classic].iter().all(|n| is_pqc_kex(n.as_ref())));
+        assert_eq!(first_classic, PQC_KEX.len());
+        // Kein SHA-1
+        for n in KEX_ALGOS {
+            assert!(!n.as_ref().contains("sha1"), "{}", n.as_ref());
+        }
+    }
+
+    #[tokio::test]
+    async fn kex_prefers_mlkem() {
+        let all = KEX_ALGOS.iter().copied().filter(|n| !n.as_ref().starts_with("ext-") && !n.as_ref().starts_with("kex-strict")).collect();
+        let k = negotiate(all).await.unwrap();
+        assert_eq!(k.kex, "mlkem768x25519-sha256");
+        assert!(k.pqc);
+        assert_eq!(k.host_key, "ssh-ed25519");
+    }
+
+    #[tokio::test]
+    async fn kex_sntrup_for_openssh_9() {
+        // OpenSSH 9.0 bis 9.8 bietet nur diesen Namen an
+        let k = negotiate(vec![russh::kex::SNTRUP761X25519_SHA512_OPENSSH, russh::kex::CURVE25519]).await.unwrap();
+        assert_eq!(k.kex, "sntrup761x25519-sha512@openssh.com");
+        assert!(k.pqc);
+        let k = negotiate(vec![russh::kex::SNTRUP761X25519_SHA512]).await.unwrap();
+        assert!(k.pqc);
+    }
+
+    #[tokio::test]
+    async fn kex_mlkem_nist_curves() {
+        let k = negotiate(vec![russh::kex::MLKEM768NISTP256_SHA256]).await.unwrap();
+        assert_eq!(k.kex, "mlkem768nistp256-sha256");
+        assert!(k.pqc);
+        let k = negotiate(vec![russh::kex::MLKEM1024NISTP384_SHA384]).await.unwrap();
+        assert!(k.pqc);
+    }
+
+    #[tokio::test]
+    async fn kex_classic_fallback_is_reported() {
+        let k = negotiate(vec![russh::kex::CURVE25519]).await.unwrap();
+        assert_eq!(k.kex, "curve25519-sha256");
+        assert!(!k.pqc);
+    }
+
+    #[tokio::test]
+    async fn kex_old_devices_still_connect() {
+        // Ältere Router und NAS mit nur group14-sha256 bleiben erreichbar, aber klassisch
+        let k = negotiate(vec![russh::kex::DH_G14_SHA256]).await.unwrap();
+        assert!(!k.pqc);
+    }
+
+    /// Gegen den OpenSSH-Testserver: Ab OpenSSH 9.9 muss ML-KEM kommen,
+    /// darunter sntrup761 (GitHub-Runner mit Ubuntu 24.04 hat 9.6).
+    #[tokio::test]
+    async fn live_openssh_negotiates_pqc() {
+        let Some(port) = port() else { return };
+        let h = TestHost::new(true, vec![]);
+        let t = Target { host: "127.0.0.1".into(), port, username: "tester".into(), auth: pw("Geheim-123!") };
+        let handle = connect(h.clone(), &t).await.unwrap();
+        let _ = handle.disconnect(Disconnect::ByApplication, "", "de").await;
+        let k = h.kex.lock().unwrap()[0].clone();
+        assert!(k.pqc, "OpenSSH-Testserver handelte {} aus", k.kex);
     }
 }

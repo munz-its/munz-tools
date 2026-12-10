@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
-import type { MonData, MonEvent, Server } from "../api";
+import { api, type KexHost, type MonData, type MonEvent, type Server } from "../api";
 import { t } from "../i18n";
 
 export interface MonState {
@@ -13,6 +13,20 @@ export interface MonState {
 }
 
 export const useMon = create<{ byId: Record<string, MonState> }>(() => ({ byId: {} }));
+
+/** Schlüsseltausch pro Server (aus dem Tresor), für den Hinweis "Klassisch". */
+export const useKex = create<{ list: KexHost[] }>(() => ({ list: [] }));
+
+export function refreshKex() {
+  api
+    .kexHosts()
+    .then((list) => useKex.setState({ list }))
+    .catch(() => {});
+}
+
+export function kexOf(list: KexHost[], server: Server): KexHost | undefined {
+  return list.find((k) => k.host.toLowerCase() === server.host.toLowerCase() && k.port === server.port);
+}
 
 let listening = false;
 
@@ -39,8 +53,9 @@ export interface Warning {
 export const pct = (used: number, total: number) => (total > 0 ? (used / total) * 100 : 0);
 
 /** Auffälligkeiten eines Servers, schlimmste zuerst. */
-export function warnings(d: MonData, server: Server): Warning[] {
+export function warnings(d: MonData, server: Server, kex?: KexHost): Warning[] {
   const w: Warning[] = [];
+  if (kex && !kex.pqc) w.push({ level: "warn", text: t("status.monitor.klassischer_schluesseltausch") });
   if (d.cpu !== null && d.cpu >= 90) w.push({ level: "warn", text: `CPU ${Math.round(d.cpu)} %` });
   const mem = pct(d.mem_used, d.mem_total);
   if (mem >= 90) w.push({ level: mem >= 97 ? "bad" : "warn", text: `RAM ${Math.round(mem)} %` });

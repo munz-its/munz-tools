@@ -3,6 +3,44 @@
 Neueste Version oben. Jede Version hat einen deutschen und einen englischen Teil.
 Newest version first. Every version has a German and an English part.
 
+## 2.0.0
+
+### Deutsch
+
+Neu
+- Post-Quanten-Schutz für alle Verbindungen: Munz SSH verhandelt zuerst hybride Post-Quanten-Verfahren. ML-KEM-768 mit X25519 (OpenSSH ab 9.9), sntrup761 mit X25519 (OpenSSH 9.0 bis 9.8) und ML-KEM mit NIST-Kurven. Hybrid heißt: Der Schutz ist nie schwächer als der klassische Teil allein
+- Anzeige „PQC“ oder „Klassisch“ in der Statusleiste jedes Terminals, mit Verfahren, Verschlüsselung und Host-Key beim Überfahren
+- Einmalige Warnung pro Server, wenn er nur klassischen Schlüsseltausch kann. Nach „Gelesen“ bleibt es still. Verliert ein Server, der schon PQC konnte, den Schutz wieder, warnt Munz SSH erneut
+- Server-Editor zeigt unter „Verschlüsselung“ den zuletzt ausgehandelten Schlüsseltausch, die Status-Übersicht einen Hinweis bei Servern ohne Post-Quanten-Schutz
+- Windows-Hello-Zugang zum Tresor zusätzlich an die Windows-Anmeldung gebunden (DPAPI). Vorhandene Tresore stellen beim nächsten Entsperren mit Windows Hello automatisch um
+
+Geändert
+- Feste Reihenfolge der Schlüsseltausch-Verfahren, Post-Quanten-Verfahren immer zuerst. Die klassischen Verfahren bleiben wie bisher, ältere Router und NAS sind weiter erreichbar
+- russh 0.66.1 mit zwei Sicherheitskorrekturen der Bibliothek
+- Der Stand des Schlüsseltauschs geht mit den bekannten Hosts in die Export-Datei
+
+Wichtig
+- Nach der Umstellung des Windows-Hello-Zugangs öffnen ältere Versionen den Tresor nur noch mit dem Wiederherstellungsschlüssel
+- Wird das Windows-Passwort zurückgesetzt (nicht geändert), entsperrt Windows Hello den Tresor nicht mehr. Dann mit dem Wiederherstellungsschlüssel entsperren und Windows Hello neu verknüpfen
+
+### English
+
+New
+- Post-quantum protection for all connections: Munz SSH negotiates hybrid post-quantum methods first. ML-KEM-768 with X25519 (OpenSSH 9.9 and later), sntrup761 with X25519 (OpenSSH 9.0 to 9.8) and ML-KEM with NIST curves. Hybrid means the protection is never weaker than the classical part alone
+- “PQC” or “Classical” in every terminal's status bar, with method, cipher and host key on hover
+- One-time warning per server that only supports a classical key exchange. After “Got it” it stays quiet. If a server that had PQC loses it again, Munz SSH warns again
+- The server editor shows the last negotiated key exchange under “Encryption”, the status overview flags servers without post-quantum protection
+- The vault's Windows Hello access is now also bound to the Windows sign-in (DPAPI). Existing vaults switch over automatically on the next Windows Hello unlock
+
+Changed
+- Fixed order of key exchange methods, post-quantum methods always first. The classical methods stay as before, older routers and NAS remain reachable
+- russh 0.66.1 with two security fixes in the library
+- The key exchange state is included with known hosts in the export file
+
+Important
+- After the Windows Hello access has switched over, older versions open the vault only with the recovery key
+- If the Windows password is reset (not changed), Windows Hello no longer unlocks the vault. Unlock with the recovery key and link Windows Hello again
+
 ## 1.1.0
 
 ### Deutsch
