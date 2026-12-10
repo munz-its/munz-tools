@@ -34,7 +34,8 @@ const HOST_KEY_ALGOS: &[Algorithm] = &[
 /// Zuerst die hybriden Post-Quanten-Verfahren. Sie verbinden ein PQC-Verfahren mit einem
 /// klassischen, sind also nie schwächer als der klassische Teil allein.
 /// sntrup761 deckt Server mit OpenSSH 9.0 bis 9.8 ab, die noch kein ML-KEM können.
-/// Danach klassisch: X25519 und nur DH-Gruppen ab 4096 Bit, dazu Group Exchange mit SHA-256.
+/// Danach klassisch wie bis 1.1.0 (X25519 und Diffie-Hellman mit SHA-2), damit ältere Router
+/// und NAS erreichbar bleiben. Gegen Quantenrechner hilft keins davon, dafür gibt es die Warnung.
 pub const KEX_ALGOS: &[russh::kex::Name] = &[
     russh::kex::MLKEM768X25519_SHA256,
     russh::kex::SNTRUP761X25519_SHA512,
@@ -45,7 +46,10 @@ pub const KEX_ALGOS: &[russh::kex::Name] = &[
     russh::kex::CURVE25519_PRE_RFC_8731,
     russh::kex::DH_GEX_SHA256,
     russh::kex::DH_G18_SHA512,
+    russh::kex::DH_G17_SHA512,
     russh::kex::DH_G16_SHA512,
+    russh::kex::DH_G15_SHA512,
+    russh::kex::DH_G14_SHA256,
     russh::kex::EXTENSION_SUPPORT_AS_CLIENT,
     russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
 ];
@@ -710,10 +714,9 @@ pub(crate) mod tests {
         let first_classic = KEX_ALGOS.iter().position(|n| !is_pqc_kex(n.as_ref())).unwrap();
         assert!(KEX_ALGOS[..first_classic].iter().all(|n| is_pqc_kex(n.as_ref())));
         assert_eq!(first_classic, PQC_KEX.len());
-        // Keine schwachen Verfahren
+        // Kein SHA-1
         for n in KEX_ALGOS {
-            let s = n.as_ref();
-            assert!(!s.contains("sha1") && !s.contains("group14") && !s.contains("group1-"), "{s}");
+            assert!(!n.as_ref().contains("sha1"), "{}", n.as_ref());
         }
     }
 
@@ -753,9 +756,10 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn kex_weak_server_is_refused() {
-        // Nur group14 (2048 Bit): kein gemeinsames Verfahren, Verbindung scheitert
-        assert!(negotiate(vec![russh::kex::DH_G14_SHA256]).await.is_err());
+    async fn kex_old_devices_still_connect() {
+        // Ältere Router und NAS mit nur group14-sha256 bleiben erreichbar, aber klassisch
+        let k = negotiate(vec![russh::kex::DH_G14_SHA256]).await.unwrap();
+        assert!(!k.pqc);
     }
 
     /// Gegen den OpenSSH-Testserver: Ab OpenSSH 9.9 muss ML-KEM kommen,
