@@ -44,7 +44,7 @@ export function PqcWarningDialog() {
 
   return (
     <Modal onClose={later} wide closing={ex.closing} label={t("overlays.pqcWarning.label")}>
-      <div className="modal-head">
+      <div className="modal-head" data-pqc-warning={downgrade ? "downgrade" : "classic"}>
         <h2 className={downgrade ? "bad" : undefined}>{title}</h2>
         <p>{t(downgrade ? "overlays.pqcWarning.text_rueckfall" : "overlays.pqcWarning.text")}</p>
       </div>
@@ -59,8 +59,8 @@ export function PqcWarningDialog() {
         <p className="muted">{t("overlays.pqcWarning.danach")}</p>
       </div>
       <div className="modal-foot">
-        <button className="btn" onClick={later}>{t("overlays.pqcWarning.spaeter")}</button>
-        <button className="btn pri" autoFocus onClick={read}>{t("overlays.pqcWarning.gelesen")}</button>
+        <button className="btn" data-action="pqc-later" onClick={later}>{t("overlays.pqcWarning.spaeter")}</button>
+        <button className="btn pri" data-action="pqc-read" autoFocus onClick={read}>{t("overlays.pqcWarning.gelesen")}</button>
       </div>
     </Modal>
   );

@@ -120,7 +120,8 @@ jobs:
 
   # Oberflächentests mit tauri-driver unter Xvfb (Linux-Fassung der App, ohne Windows Hello)
   e2e:
-    runs-on: ubuntu-22.04
+    # 24.04 (OpenSSH 9.6 mit sntrup761): Der Testserver muss PQC können, sonst warnt die App bei jedem Test
+    runs-on: ubuntu-24.04
     # Bis der erste Lauf auf GitHub grün ist, blockiert dieser Job nicht
     continue-on-error: true
     defaults:
@@ -150,6 +151,7 @@ jobs:
       - name: Testserver und Testdaten
         run: |
           sudo bash scripts/test-sshd.sh
+          sudo bash scripts/test-sshd-classic.sh
           sudo bash scripts/e2e-fixtures.sh
       - name: Tests
         env:
@@ -164,6 +166,8 @@ jobs:
           node e2e/designs.mjs
           rm -rf "$HOME/.local/share/de.munzits.munzssh"
           node e2e/settings.mjs
+          rm -rf "$HOME/.local/share/de.munzits.munzssh"
+          node e2e/pqc.mjs
       - name: Bilder bei Fehlern
         if: failure()
         uses: actions/upload-artifact@v4
