@@ -105,6 +105,14 @@ fn source() -> VaultData {
         public_key: String::new(),
         added_at: 1,
     });
+    d.kex_hosts.push(crate::pqc::KexHost {
+        host: "web.example.de".into(),
+        port: 22,
+        last_kex: "mlkem768x25519-sha256".into(),
+        last_seen: 1,
+        pqc_seen: true,
+        warning_ack: None,
+    });
     d
 }
 
@@ -154,6 +162,18 @@ fn import_into_empty_remaps_everything() {
     assert!(!d.syncs[0].auto);
     assert!(r.notes.iter().any(|n| n.contains("/gibt/es/nicht")), "{:?}", r.notes);
     assert_eq!(d.known_hosts.len(), 1);
+    // PQC-Stand kommt mit, damit ein Rückfall auch auf dem neuen PC erkannt wird
+    assert_eq!(d.kex_hosts.len(), 1);
+    assert!(d.kex_hosts[0].pqc_seen);
+}
+
+#[test]
+fn old_export_without_kex_hosts_imports() {
+    // Export aus 1.1.0: gleiche Hülle, nur ohne das Feld kex_hosts
+    let mut v = serde_json::to_value(crate::export::ExportData::default()).unwrap();
+    v.as_object_mut().unwrap().remove("kex_hosts");
+    let e: crate::export::ExportData = serde_json::from_value(v).unwrap();
+    assert!(e.kex_hosts.is_empty());
 }
 
 #[test]
