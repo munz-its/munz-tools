@@ -6,6 +6,7 @@ mod updater;
 mod commands_p3;
 mod commands_sftp;
 mod creds;
+mod dpapi;
 mod edit;
 mod effects;
 mod error;

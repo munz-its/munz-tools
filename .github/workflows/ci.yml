@@ -170,3 +170,24 @@ jobs:
         with:
           name: e2e-shots
           path: tools/munz-ssh/e2e/shots
+
+  # Windows-Teile, die unter Linux nur als Ersatz laufen: DPAPI und Windows Hello kompilieren,
+  # Tresor (Hello-Zugang v2 mit echtem DPAPI) und Schlüsseltausch testen.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/munz-ssh/src-tauri
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/munz-ssh/src-tauri
+      - name: Platzhalter für die Oberfläche (Tauri erwartet dist/)
+        run: mkdir -p ../dist && echo '<!doctype html>' > ../dist/index.html
+      - name: Tests (Tresor, DPAPI, PQC, Schlüsseltausch)
+        run: cargo test --locked --lib -- vault dpapi pqc ssh::tests::kex ssh::tests::pqc
+

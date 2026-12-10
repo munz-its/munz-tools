@@ -5,7 +5,13 @@
 //! - Ein zufälliger Tresor-Schlüssel (256 Bit) verschlüsselt alle Daten mit AES-256-GCM.
 //! - Der Tresor-Schlüssel liegt zweimal verpackt in der Datei:
 //!   1. mit einem Schlüssel aus einer Windows-Hello-Signatur (TPM-gebunden, braucht Fingerabdruck/PIN)
+//!      und seit 2.0.0 zusätzlich einem Zufallswert, den Windows DPAPI an die Anmeldung bindet (Slot v2)
 //!   2. mit einem Schlüssel aus dem Wiederherstellungsschlüssel (Argon2id)
+//!
+//! Warum Slot v2: Die Hello-Signatur ist RSA und deterministisch. Mit einem Quantenrechner
+//! ließe sie sich aus dem öffentlichen Hello-Schlüssel nachbauen. Der DPAPI-Wert hängt an
+//! symmetrischen Schlüsseln der Windows-Anmeldung und bleibt dann trotzdem geheim.
+//! Ein Tresor mit Slot v1 wird beim nächsten Entsperren per Hello auf v2 umgestellt.
 //! - Im Speicher liegt der Tresor-Schlüssel nur, solange der Tresor entsperrt ist.
 
 use std::fs;
@@ -35,6 +41,9 @@ const AAD_DATA: &[u8] = b"mits-ssh/v1/data";
 const AAD_HELLO: &[u8] = b"mits-ssh/v1/kek-hello";
 const AAD_RECOVERY: &[u8] = b"mits-ssh/v1/kek-recovery";
 const HKDF_INFO: &[u8] = b"mits-ssh/v1/hello-kek";
+// Slot v2 (seit 2.0.0): Hello-Signatur plus DPAPI-Geheimnis
+const AAD_HELLO_V2: &[u8] = b"munz-ssh/v2/kek-hello";
+const HKDF_INFO_V2: &[u8] = b"munz-ssh/v2/hello-kek";
 
 pub(crate) const ARGON_M: u32 = 64 * 1024; // 64 MiB
 pub(crate) const ARGON_T: u32 = 3;
@@ -263,6 +272,10 @@ pub struct HelloSlot {
     pub credential: String,
     pub challenge: String,
     pub wrapped: Sealed,
+    /// Slot v2: 32-Byte-Zufallswert, mit DPAPI (CurrentUser) geschützt, Base64.
+    /// Fehlt bei Tresoren aus Versionen vor 2.0.0 (Slot v1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dpapi: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -327,11 +340,25 @@ fn to_key32(v: &[u8]) -> Option<Key32> {
     Some(k)
 }
 
-/// Schlüssel aus der Windows-Hello-Signatur ableiten.
+/// Schlüssel aus der Windows-Hello-Signatur ableiten (Slot v1, nur noch zum Öffnen alter Tresore).
 pub fn kek_from_signature(signature: &[u8], challenge: &[u8]) -> Key32 {
     let hk = Hkdf::<Sha256>::new(Some(challenge), signature);
     let mut out = Zeroizing::new([0u8; 32]);
     hk.expand(HKDF_INFO, out.as_mut()).expect("HKDF-Länge");
+    out
+}
+
+/// Slot v2: Schlüssel aus Hello-Signatur und DPAPI-Geheimnis. Beide Teile sind nötig.
+pub fn kek_from_signature_v2(signature: &[u8], secret: &[u8], challenge: &[u8]) -> Key32 {
+    let mut ikm = Zeroizing::new(Vec::with_capacity(signature.len() + secret.len() + 8));
+    // Längen voranstellen, damit die Grenze zwischen den Teilen eindeutig ist
+    ikm.extend_from_slice(&(signature.len() as u32).to_be_bytes());
+    ikm.extend_from_slice(signature);
+    ikm.extend_from_slice(&(secret.len() as u32).to_be_bytes());
+    ikm.extend_from_slice(secret);
+    let hk = Hkdf::<Sha256>::new(Some(challenge), &ikm);
+    let mut out = Zeroizing::new([0u8; 32]);
+    hk.expand(HKDF_INFO_V2, out.as_mut()).expect("HKDF-Länge");
     out
 }
 
@@ -447,7 +474,7 @@ impl Vault {
             return Err(AppError::AlreadyInitialized);
         }
         let vault_key: Key32 = Zeroizing::new(random_bytes::<32>());
-        let hello = Self::make_hello_slot(&vault_key, credential, challenge, signature);
+        let hello = Self::make_hello_slot(&vault_key, credential, challenge, signature)?;
         let recovery_key = generate_recovery_key();
         let recovery = Self::make_recovery_slot(&vault_key, &recovery_key)?;
         let data = VaultData::default();
@@ -468,12 +495,74 @@ impl Vault {
     pub fn unlock_with_signature(&mut self, signature: &[u8]) -> AppResult<()> {
         let f = self.file.as_ref().ok_or(AppError::NotInitialized)?;
         let challenge = B64.decode(&f.hello.challenge).map_err(|_| AppError::Corrupt)?;
-        let kek = kek_from_signature(signature, &challenge);
-        let raw = open(&kek, &f.hello.wrapped, AAD_HELLO).ok_or_else(|| {
-            AppError::Hello(crate::i18n::tr("rust.vault.hello_anderer_schluessel"))
-        })?;
+        let wrong = || AppError::Hello(crate::i18n::tr("rust.vault.hello_anderer_schluessel"));
+        let (raw, v1) = match &f.hello.dpapi {
+            Some(blob) => {
+                let blob = B64.decode(blob).map_err(|_| AppError::Corrupt)?;
+                // Schlägt fehl, wenn die Windows-Anmeldung eine andere ist (z. B. Passwort zurückgesetzt)
+                let secret = crate::dpapi::unprotect(&blob)
+                    .map_err(|_| AppError::Hello(crate::i18n::tr("rust.vault.dpapi_fehlt")))?;
+                let kek = kek_from_signature_v2(signature, &secret, &challenge);
+                (open(&kek, &f.hello.wrapped, AAD_HELLO_V2).ok_or_else(wrong)?, false)
+            }
+            None => {
+                let kek = kek_from_signature(signature, &challenge);
+                (open(&kek, &f.hello.wrapped, AAD_HELLO).ok_or_else(wrong)?, true)
+            }
+        };
         let key = to_key32(&raw).ok_or(AppError::Corrupt)?;
-        self.finish_unlock(key)
+        self.finish_unlock(key)?;
+        if v1 {
+            self.upgrade_hello_slot(&challenge, signature);
+        }
+        Ok(())
+    }
+
+    /// Slot v1 auf v2 umstellen. Klappt das nicht, bleibt v1 und der Tresor ist trotzdem offen.
+    /// Nach erfolgreicher Umstellung wird die Sicherung gelöscht, sie enthält noch Slot v1.
+    fn upgrade_hello_slot(&mut self, challenge: &[u8], signature: &[u8]) {
+        let Some(u) = self.unlocked.as_ref() else { return };
+        let Some(credential) = self.file.as_ref().map(|f| f.hello.credential.clone()) else { return };
+        let slot = match Self::make_hello_slot(&u.key, &credential, challenge, signature) {
+            Ok(s) => s,
+            Err(e) => {
+                log::warn!("Windows-Hello-Zugang bleibt auf v1, DPAPI nicht verfügbar: {e}");
+                return;
+            }
+        };
+        // Neuen Slot vor dem Schreiben prüfen
+        let ok = (|| {
+            let blob = B64.decode(slot.dpapi.as_ref()?).ok()?;
+            let secret = crate::dpapi::unprotect(&blob).ok()?;
+            let kek = kek_from_signature_v2(signature, &secret, challenge);
+            let raw = open(&kek, &slot.wrapped, AAD_HELLO_V2)?;
+            (raw.as_slice() == u.key.as_ref()).then_some(())
+        })()
+        .is_some();
+        if !ok {
+            log::warn!("Windows-Hello-Zugang v2 ließ sich nicht prüfen, bleibt auf v1");
+            return;
+        }
+        let Some(f) = self.file.as_mut() else { return };
+        let old = std::mem::replace(&mut f.hello, slot);
+        match self.write_file() {
+            Ok(()) => {
+                self.drop_backup();
+                log::info!("Windows-Hello-Zugang auf v2 (mit DPAPI) umgestellt");
+            }
+            Err(e) => {
+                if let Some(f) = self.file.as_mut() {
+                    f.hello = old;
+                }
+                log::warn!("Windows-Hello-Zugang v2 konnte nicht gespeichert werden: {e}");
+            }
+        }
+    }
+
+    /// Version des Windows-Hello-Zugangs (1 oder 2).
+    #[cfg(test)]
+    pub fn hello_slot_version(&self) -> Option<u32> {
+        self.file.as_ref().map(|f| if f.hello.dpapi.is_some() { 2 } else { 1 })
     }
 
     pub fn unlock_with_recovery(&mut self, recovery_key: &str) -> AppResult<()> {
@@ -502,7 +591,7 @@ impl Vault {
     /// Windows Hello neu verknüpfen (z. B. nach Neuinstallation). Tresor muss entsperrt sein.
     pub fn rebind_hello(&mut self, credential: &str, challenge: &[u8], signature: &[u8]) -> AppResult<()> {
         let u = self.unlocked.as_ref().ok_or(AppError::Locked)?;
-        let slot = Self::make_hello_slot(&u.key, credential, challenge, signature);
+        let slot = Self::make_hello_slot(&u.key, credential, challenge, signature)?;
         let f = self.file.as_mut().ok_or(AppError::NotInitialized)?;
         f.hello = slot;
         self.write_file()?;
@@ -543,13 +632,17 @@ impl Vault {
         Ok(r)
     }
 
-    fn make_hello_slot(vault_key: &Key32, credential: &str, challenge: &[u8], signature: &[u8]) -> HelloSlot {
-        let kek = kek_from_signature(signature, challenge);
-        HelloSlot {
+    /// Neuer Windows-Hello-Zugang, immer Slot v2 (Hello-Signatur plus DPAPI-Geheimnis).
+    fn make_hello_slot(vault_key: &Key32, credential: &str, challenge: &[u8], signature: &[u8]) -> AppResult<HelloSlot> {
+        let secret = Zeroizing::new(random_bytes::<32>());
+        let blob = crate::dpapi::protect(secret.as_ref())?;
+        let kek = kek_from_signature_v2(signature, secret.as_ref(), challenge);
+        Ok(HelloSlot {
             credential: credential.to_string(),
             challenge: B64.encode(challenge),
-            wrapped: seal(&kek, vault_key.as_ref(), AAD_HELLO),
-        }
+            wrapped: seal(&kek, vault_key.as_ref(), AAD_HELLO_V2),
+            dpapi: Some(B64.encode(blob)),
+        })
     }
 
     fn make_recovery_slot(vault_key: &Key32, recovery_key: &str) -> AppResult<RecoverySlot> {
@@ -676,5 +769,129 @@ mod tests {
         assert!(v2.is_initialized());
         assert_eq!(fs::read(dir.join(VAULT_FILE)).unwrap(), good);
         assert_eq!(fs::read(dir.join("vault.corrupt.json")).unwrap(), b"{kaputt");
+    }
+
+    // -----------------------------------------------------------------------
+    // Windows-Hello-Zugang v2 (DPAPI)
+    // -----------------------------------------------------------------------
+
+    /// Legt einen Tresor an und baut den Hello-Zugang auf das alte Format v1 zurück,
+    /// so wie ihn Munz SSH bis 1.1.0 geschrieben hat.
+    fn make_v1_vault(dir: &Path, ch: &[u8]) -> String {
+        let mut v = Vault::load(dir).unwrap();
+        let rk = v.create("test", ch, &fake_sig(ch)).unwrap();
+        v.update(|d| {
+            d.groups.push(Group { id: "g1".into(), name: "Alt".into(), order: 0 });
+            Ok(())
+        })
+        .unwrap();
+        let key = v.unlocked.as_ref().unwrap().key.clone();
+        let kek = kek_from_signature(&fake_sig(ch), ch);
+        let f = v.file.as_mut().unwrap();
+        f.hello = HelloSlot {
+            credential: "test".into(),
+            challenge: B64.encode(ch),
+            wrapped: seal(&kek, key.as_ref(), AAD_HELLO),
+            dpapi: None,
+        };
+        v.write_file().unwrap();
+        rk
+    }
+
+    #[test]
+    fn new_vault_uses_hello_v2() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Vault::load(dir.path()).unwrap();
+        let ch = Vault::new_challenge();
+        v.create("test", &ch, &fake_sig(&ch)).unwrap();
+        assert_eq!(v.hello_slot_version(), Some(2));
+        let raw = fs::read_to_string(dir.path().join(VAULT_FILE)).unwrap();
+        assert!(raw.contains("\"dpapi\""));
+        // Die Signatur allein reicht nicht mehr: v1-Ableitung öffnet den Slot nicht
+        let f = v.file.as_ref().unwrap();
+        assert!(open(&kek_from_signature(&fake_sig(&ch), &ch), &f.hello.wrapped, AAD_HELLO).is_none());
+        assert!(open(&kek_from_signature(&fake_sig(&ch), &ch), &f.hello.wrapped, AAD_HELLO_V2).is_none());
+        v.lock();
+        let mut v2 = Vault::load(dir.path()).unwrap();
+        assert!(v2.unlock_with_signature(b"falsch").is_err());
+        v2.unlock_with_signature(&fake_sig(&ch)).unwrap();
+    }
+
+    #[test]
+    fn v1_vault_is_upgraded_on_hello_unlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let ch = Vault::new_challenge();
+        make_v1_vault(dir.path(), &ch);
+        assert!(dir.path().join(VAULT_BACKUP).exists());
+
+        let mut v = Vault::load(dir.path()).unwrap();
+        assert_eq!(v.hello_slot_version(), Some(1));
+        v.unlock_with_signature(&fake_sig(&ch)).unwrap();
+        assert_eq!(v.data().unwrap().groups[0].name, "Alt");
+        assert_eq!(v.hello_slot_version(), Some(2));
+        // Die Sicherung enthielt noch Slot v1 und ist weg
+        assert!(!dir.path().join(VAULT_BACKUP).exists());
+        v.lock();
+
+        // Nach Neustart: v2 aus der Datei, Daten unverändert
+        let mut v2 = Vault::load(dir.path()).unwrap();
+        assert_eq!(v2.hello_slot_version(), Some(2));
+        v2.unlock_with_signature(&fake_sig(&ch)).unwrap();
+        assert_eq!(v2.data().unwrap().groups[0].name, "Alt");
+    }
+
+    #[test]
+    fn v1_vault_recovery_unlock_keeps_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let ch = Vault::new_challenge();
+        let rk = make_v1_vault(dir.path(), &ch);
+        let mut v = Vault::load(dir.path()).unwrap();
+        v.unlock_with_recovery(&rk).unwrap();
+        // Ohne Hello-Signatur lässt sich v2 nicht bauen, der Zugang bleibt v1
+        assert_eq!(v.hello_slot_version(), Some(1));
+    }
+
+    #[test]
+    fn broken_dpapi_blob_falls_back_to_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Vault::load(dir.path()).unwrap();
+        let ch = Vault::new_challenge();
+        let rk = v.create("test", &ch, &fake_sig(&ch)).unwrap();
+        // Wie nach einem zurückgesetzten Windows-Passwort: DPAPI kann den Wert nicht mehr öffnen
+        v.file.as_mut().unwrap().hello.dpapi = Some(B64.encode(b"nicht mehr lesbar"));
+        v.write_file().unwrap();
+        v.lock();
+        let mut v2 = Vault::load(dir.path()).unwrap();
+        let err = v2.unlock_with_signature(&fake_sig(&ch)).unwrap_err().to_string();
+        assert!(err.contains("Wiederherstellungsschlüssel") || err.contains("recovery"), "{err}");
+        v2.unlock_with_recovery(&rk).unwrap();
+        // Neu verknüpfen baut wieder einen gültigen v2-Zugang
+        let ch2 = Vault::new_challenge();
+        v2.rebind_hello("test", &ch2, &fake_sig(&ch2)).unwrap();
+        assert_eq!(v2.hello_slot_version(), Some(2));
+        v2.lock();
+        let mut v3 = Vault::load(dir.path()).unwrap();
+        v3.unlock_with_signature(&fake_sig(&ch2)).unwrap();
+    }
+
+    #[test]
+    fn v2_file_still_parses_for_older_reader() {
+        // Ältere Versionen kennen das Feld dpapi nicht. serde ignoriert unbekannte Felder,
+        // die Datei bleibt lesbar und der Wiederherstellungsschlüssel öffnet sie weiter.
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct OldHelloSlot {
+            credential: String,
+            challenge: String,
+            wrapped: Sealed,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Vault::load(dir.path()).unwrap();
+        let ch = Vault::new_challenge();
+        v.create("test", &ch, &fake_sig(&ch)).unwrap();
+        let raw = fs::read(dir.path().join(VAULT_FILE)).unwrap();
+        let val: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        let _: OldHelloSlot = serde_json::from_value(val["hello"].clone()).unwrap();
+        assert_eq!(val["version"], 1);
     }
 }
