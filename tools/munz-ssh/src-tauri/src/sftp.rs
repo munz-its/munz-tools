@@ -39,6 +39,8 @@ pub trait Verifier: Send + Sync + 'static {
     fn known(&self, host: &str, port: u16) -> Result<Option<KnownHost>, ()>;
     fn confirm(&self, q: HostKeyQuestion) -> BoxFut<'_, bool>;
     fn save(&self, kh: KnownHost) -> bool;
+    /// Ausgehandelter Schlüsseltausch der ersten Verbindung
+    fn kex(&self, _host: &str, _port: u16, _info: &ssh::KexInfo) {}
 }
 
 /// Host für SFTP-Verbindungen. Die erste Verbindung prüft normal.
@@ -104,6 +106,14 @@ impl SessionHost for SftpHost {
     fn authenticated(&self) {}
     fn presented_key(&self, fingerprint: &str) {
         *self.presented.lock().unwrap() = Some(fingerprint.to_string());
+    }
+    fn kex_negotiated(&self, host: &str, port: u16, info: &ssh::KexInfo) {
+        // Gepinnte Zusatzverbindungen gehören zum selben Server, sie zählen nicht extra
+        if self.pinned.is_none() {
+            if let Some(v) = &self.verifier {
+                v.kex(host, port, info);
+            }
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useEffect, useState } from "react";
-import { api, type AuthMethod, type ServerInput, type Tunnel } from "../api";
+import { api, type AuthMethod, type KexHost, type ServerInput, type Tunnel } from "../api";
 import { Icon } from "../icons";
 import { useExit } from "../motion";
 import { useStore } from "../store";
@@ -391,6 +391,13 @@ function EditorBody(props: { serverId: string | null; address?: string; closing:
       <div className="ed-sec">{t("overlays.hostEditor.tunnel")}</div>
       <TunnelList tunnels={form.tunnels} onChange={(tunnels) => up({ tunnels })} />
 
+      {existing && (
+        <>
+          <div className="ed-sec">{t("overlays.hostEditor.verschluesselung")}</div>
+          <KexLine host={existing.host} port={existing.port} />
+        </>
+      )}
+
       {error && <div className="note bad">{error}</div>}
     </Drawer>
   );
@@ -571,6 +578,30 @@ function TunnelList(props: { tunnels: Tunnel[]; onChange: (t: Tunnel[]) => void 
       ))}
       <button type="button" className="btn ghost sm" data-action="add-tunnel" onClick={add}>
         <Icon name="plus" size={14} />{t("overlays.hostEditor.tunnel_hinzufuegen")}</button>
+    </div>
+  );
+}
+
+/** Zuletzt ausgehandelter Schlüsseltausch dieses Servers (PQC oder klassisch). */
+function KexLine({ host, port }: { host: string; port: number }) {
+  const [k, setK] = useState<KexHost | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    api
+      .kexHosts()
+      .then((l) => alive && setK(l.find((x) => x.host.toLowerCase() === host.toLowerCase() && x.port === port) ?? null))
+      .catch(() => alive && setK(null));
+    return () => {
+      alive = false;
+    };
+  }, [host, port]);
+  if (k === undefined) return null;
+  if (!k) return <div className="hint" data-kex="none">{t("overlays.hostEditor.kex_unbekannt")}</div>;
+  return (
+    <div className={`hint kex-line${k.pqc ? "" : " classic"}`} data-kex={k.pqc ? "pqc" : "classic"}>
+      {k.pqc
+        ? t("overlays.hostEditor.kex_pqc", { kex: k.kex })
+        : t("overlays.hostEditor.kex_klassisch", { kex: k.kex })}
     </div>
   );
 }

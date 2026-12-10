@@ -2982,6 +2982,15 @@ dd.tags span {
   font-weight: 500;
   font-size: 11.5px;
 }
+.hint.kex-line.classic {
+  color: var(--warn);
+}
+.statusbar .kex {
+  color: var(--text2);
+}
+.statusbar .kex.classic {
+  color: var(--warn);
+}
 .statusbar .wait {
   display: flex;
   align-items: center;

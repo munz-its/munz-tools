@@ -9,7 +9,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::ssh::{self, ConnectParams, HostKeyQuestion, SessionCmd, SessionHost};
+use crate::ssh::{self, ConnectParams, HostKeyQuestion, KexInfo, SessionCmd, SessionHost};
 use crate::state::{now_secs, AppState};
 use crate::termlog::LogWriter;
 use crate::vault::KnownHost;
@@ -20,6 +20,23 @@ pub struct StatusEvent {
     /// connecting | hostkey | authenticating | connected | closed | error
     pub state: &'static str,
     pub message: Option<String>,
+}
+
+/// Schlüsseltausch einer Terminal-Sitzung (für die Statusleiste).
+#[derive(Serialize, Clone)]
+pub struct KexEvent {
+    pub session_id: String,
+    #[serde(flatten)]
+    pub info: KexInfo,
+}
+
+/// Warnung bei klassischem Schlüsseltausch (einmal pro Server, siehe pqc.rs).
+#[derive(Serialize, Clone)]
+pub struct PqcWarningEvent {
+    pub host: String,
+    pub port: u16,
+    pub kex: String,
+    pub kind: crate::pqc::Warning,
 }
 
 #[derive(Serialize, Clone)]
@@ -80,6 +97,11 @@ impl SessionHost for TauriHost {
 
     fn save_known_host(&self, kh: KnownHost) -> bool {
         save_known_host(&self.app, kh)
+    }
+
+    fn kex_negotiated(&self, host: &str, port: u16, info: &KexInfo) {
+        let _ = self.app.emit("ssh-kex", KexEvent { session_id: self.session_id.clone(), info: info.clone() });
+        record_kex(&self.app, host, port, info);
     }
 
     fn authenticated(&self) {
@@ -166,4 +188,37 @@ pub fn save_known_host(app: &AppHandle, kh: KnownHost) -> bool {
         Ok(())
     })
     .is_ok()
+}
+
+/// Schlüsseltausch im Tresor festhalten und bei Bedarf die Warnung auslösen.
+/// Bei gesperrtem Tresor passiert nichts (Hintergrund-Verbindungen laufen weiter).
+pub fn record_kex(app: &AppHandle, host: &str, port: u16, info: &KexInfo) {
+    let state = app.state::<AppState>();
+    let warning = {
+        let mut v = state.vault.lock().unwrap();
+        let Ok(d) = v.data() else { return };
+        // Erst auf einer Kopie rechnen. Gespeichert wird nur, wenn sich am Stand etwas
+        // ändert, nicht bei jeder Verbindung (die Zeit allein zählt nicht).
+        let mut list = d.kex_hosts.clone();
+        let w = crate::pqc::record(&mut list, host, port, info, now_secs());
+        let strip = |l: &[crate::pqc::KexHost]| -> Vec<crate::pqc::KexHost> {
+            l.iter().cloned().map(|mut e| { e.last_seen = 0; e }).collect()
+        };
+        if strip(&list) != strip(&d.kex_hosts) {
+            let _ = v.update(|d| {
+                d.kex_hosts = list;
+                Ok(())
+            });
+        }
+        w
+    };
+    if !info.pqc {
+        log::info!("Klassischer Schlüsseltausch: {}", info.kex);
+    }
+    if let Some(kind) = warning {
+        let _ = app.emit(
+            "pqc-warning",
+            PqcWarningEvent { host: host.to_string(), port, kex: info.kex.clone(), kind },
+        );
+    }
 }

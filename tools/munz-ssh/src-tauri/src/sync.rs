@@ -816,6 +816,9 @@ impl Verifier for SyncVerifier {
     fn save(&self, kh: KnownHost) -> bool {
         session::save_known_host(&self.app, kh)
     }
+    fn kex(&self, host: &str, port: u16, info: &crate::ssh::KexInfo) {
+        session::record_kex(&self.app, host, port, info);
+    }
 }
 
 #[derive(Serialize, Clone, Debug)]

@@ -11,7 +11,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon, type ISearchOptions } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 import { openUrl } from "../util";
-import { api, type LogEvent, type Settings, type StatusEvent } from "../api";
+import { api, type KexEvent, type LogEvent, type Settings, type StatusEvent } from "../api";
 import { designOf } from "../theme";
 import { findPane, lazyHooks, logActivity, patchServer, serverById, updatePane, useStore, type Pane } from "../store";
 import { t } from "../i18n";
@@ -197,7 +197,7 @@ class TerminalSession {
     channel.onmessage = (msg) => {
       this.term.write(msg instanceof ArrayBuffer ? new Uint8Array(msg) : Uint8Array.from(msg));
     };
-    updatePane(this.paneId, { state: "connecting", message: null, cols: this.term.cols, rows: this.term.rows, log: null });
+    updatePane(this.paneId, { state: "connecting", message: null, cols: this.term.cols, rows: this.term.rows, log: null, kex: null });
     const sid = this.sessionId;
     void ready
       .then(() => api.sshConnect(this.serverId, sid, this.term.cols, this.term.rows, channel as Channel<ArrayBuffer>))
@@ -319,6 +319,11 @@ const sessionsById = new Map<string, TerminalSession>();
 
 const ready = Promise.all([
   listen<StatusEvent>("ssh-status", (e) => sessionsById.get(e.payload.session_id)?.onStatus(e.payload)),
+  // Schlüsseltausch für die Statusleiste (PQC oder klassisch)
+  listen<KexEvent>("ssh-kex", (e) => {
+    const s = sessionsById.get(e.payload.session_id);
+    if (s) updatePane(s.paneId, { kex: e.payload });
+  }),
   // Mitschnitt endet mit der Sitzung
   listen<LogEvent>("ssh-log", (e) => {
     const s = sessionsById.get(e.payload.session_id);

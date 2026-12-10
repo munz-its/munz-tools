@@ -220,6 +220,9 @@ pub struct VaultData {
     pub snippets: Vec<Snippet>,
     #[serde(default)]
     pub syncs: Vec<SyncDef>,
+    /// Schlüsseltausch pro Server (Post-Quanten-Stand und gelesene Warnungen)
+    #[serde(default)]
+    pub kex_hosts: Vec<crate::pqc::KexHost>,
 }
 
 impl Drop for VaultData {

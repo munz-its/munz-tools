@@ -507,6 +507,34 @@ export interface HostKeyPrompt {
   old_fingerprint: string | null;
 }
 
+/** Ausgehandelter Schlüsseltausch einer Terminal-Sitzung */
+export interface KexEvent {
+  session_id: string;
+  kex: string;
+  cipher: string;
+  host_key: string;
+  pqc: boolean;
+}
+
+/** Einmalige Warnung bei klassischem Schlüsseltausch */
+export interface PqcWarning {
+  host: string;
+  port: number;
+  kex: string;
+  /** classic: Server kann nur klassisch. downgrade: Server konnte schon PQC */
+  kind: "classic" | "downgrade";
+}
+
+/** Stand des Schlüsseltauschs pro Server */
+export interface KexHost {
+  host: string;
+  port: number;
+  kex: string;
+  pqc: boolean;
+  last_seen: number;
+  warning_ack: number | null;
+}
+
 export interface LockEvent {
   reason: "inactivity" | "windows" | "manual";
 }
@@ -552,6 +580,8 @@ export const api = {
   keyRename: (id: string, name: string) => invoke<void>("key_rename", { id, name }),
   keyDelete: (id: string) => invoke<void>("key_delete", { id }),
   knownHostDelete: (host: string, port: number) => invoke<void>("known_host_delete", { host, port }),
+  kexHosts: () => invoke<KexHost[]>("kex_hosts"),
+  pqcWarningAck: (host: string, port: number) => invoke<void>("pqc_warning_ack", { host, port }),
 
   sshConnect: (serverId: string, sessionId: string, cols: number, rows: number, onData: Channel<ArrayBuffer>) =>
     invoke<void>("ssh_connect", { serverId, sessionId, cols, rows, onData }),

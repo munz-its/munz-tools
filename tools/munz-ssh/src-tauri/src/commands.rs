@@ -672,6 +672,45 @@ pub fn known_host_delete(state: State<'_, AppState>, host: String, port: u16) ->
     state.touch();
     state.vault.lock().unwrap().update(|d| {
         d.known_hosts.retain(|k| !(k.host == host && k.port == port));
+        crate::pqc::forget(&mut d.kex_hosts, &host, port);
+        Ok(())
+    })
+}
+
+/// Stand des Schlüsseltauschs pro Server für die Oberfläche.
+#[derive(serde::Serialize)]
+pub struct KexHostView {
+    pub host: String,
+    pub port: u16,
+    pub kex: String,
+    pub pqc: bool,
+    pub last_seen: i64,
+    pub warning_ack: Option<i64>,
+}
+
+#[tauri::command]
+pub fn kex_hosts(state: State<'_, AppState>) -> AppResult<Vec<KexHostView>> {
+    let v = state.vault.lock().unwrap();
+    Ok(v.data()?
+        .kex_hosts
+        .iter()
+        .map(|e| KexHostView {
+            host: e.host.clone(),
+            port: e.port,
+            kex: e.last_kex.clone(),
+            pqc: e.pqc(),
+            last_seen: e.last_seen,
+            warning_ack: e.warning_ack,
+        })
+        .collect())
+}
+
+/// Nutzer hat die Warnung zum klassischen Schlüsseltausch gelesen.
+#[tauri::command]
+pub fn pqc_warning_ack(state: State<'_, AppState>, host: String, port: u16) -> AppResult<()> {
+    state.touch();
+    state.vault.lock().unwrap().update(|d| {
+        crate::pqc::ack(&mut d.kex_hosts, &host, port, crate::state::now_secs());
         Ok(())
     })
 }
