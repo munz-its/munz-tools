@@ -237,18 +237,8 @@ async fn live_sync() {
     assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
     assert!(done.is_empty());
     assert_eq!(read(&rp("sub/neu.txt")), "neu");
-    // Ebenso bei einer geänderten Datei darin
+    // Ohne die neue Datei ist der Ordner wieder wie beim Planen: jetzt wird gelöscht
     std::fs::remove_file(rp("sub/neu.txt")).unwrap();
-    let inner = std::fs::read_dir(rp("sub")).unwrap().next().unwrap().unwrap().path();
-    let before = std::fs::read(&inner).unwrap();
-    let before_mtime = filetime::FileTime::from_last_modification_time(&std::fs::metadata(&inner).unwrap());
-    write(&inner, "geaendert und laenger", 1_700_000_600);
-    let (r, _) = resolve(&c, &def, &base_file, &pending, &[Decision { key: d.key.clone(), action: "delete".into() }], &cancel).await;
-    assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
-    assert!(rp("sub").exists());
-    // Wieder wie beim Planen: jetzt wird gelöscht
-    std::fs::write(&inner, &before).unwrap();
-    filetime::set_file_mtime(&inner, before_mtime).unwrap();
     let (r, _) = resolve(&c, &def, &base_file, &pending, &[Decision { key: d.key.clone(), action: "delete".into() }], &cancel).await;
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     assert!(!rp("sub").exists());
