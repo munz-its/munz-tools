@@ -169,7 +169,7 @@ pub fn decrypt(raw: &[u8], password: &str) -> AppResult<ExportData> {
         return Err(AppError::Invalid(crate::i18n::tr("rust.export.die_datei_stammt_aus_einer")));
     }
     // Keine absurden Parameter aus einer fremden Datei annehmen
-    if env.m_cost > 1024 * 1024 || env.t_cost > 20 || env.p_cost > 16 {
+    if !vault::argon_params_ok(env.m_cost, env.t_cost, env.p_cost) {
         return Err(AppError::Invalid(crate::i18n::tr("rust.export.die_datei_ist_beschaedigt")));
     }
     let salt = B64.decode(&env.salt).map_err(|_| AppError::Invalid(crate::i18n::tr("rust.export.die_datei_ist_beschaedigt")))?;
@@ -756,10 +756,29 @@ pub async fn export_write(app: AppHandle, path: String, password: String, parts:
     Ok(())
 }
 
+/// Größte Export-Datei, die eingelesen wird (F-05). Echte Exporte sind wenige hundert KiB.
+pub(crate) const IMPORT_MAX_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Export-Datei lesen, aber nur bis zur Höchstgröße.
+pub(crate) fn read_import(path: &str) -> AppResult<Vec<u8>> {
+    let cant = |e: std::io::Error| AppError::Invalid(crate::i18n::trf("rust.export.die_datei_laesst_sich_nicht", &[("e", e.to_string())]));
+    let len = std::fs::metadata(path).map_err(cant)?.len();
+    if len > IMPORT_MAX_BYTES {
+        return Err(AppError::Invalid(crate::i18n::tr("rust.export.datei_zu_gross")));
+    }
+    let mut raw = Vec::new();
+    use std::io::Read;
+    std::fs::File::open(path).map_err(cant)?.take(IMPORT_MAX_BYTES + 1).read_to_end(&mut raw).map_err(cant)?;
+    if raw.len() as u64 > IMPORT_MAX_BYTES {
+        return Err(AppError::Invalid(crate::i18n::tr("rust.export.datei_zu_gross")));
+    }
+    Ok(raw)
+}
+
 #[tauri::command]
 pub async fn import_preview(app: AppHandle, path: String, password: String) -> AppResult<Preview> {
     let password = Zeroizing::new(password);
-    let raw = std::fs::read(&path).map_err(|e| AppError::Invalid(crate::i18n::trf("rust.export.die_datei_laesst_sich_nicht", &[("e", e.to_string())])))?;
+    let raw = read_import(&path)?;
     let data = tauri::async_runtime::spawn_blocking(move || decrypt(&raw, &password))
         .await
         .map_err(|e| AppError::Invalid(e.to_string()))??;

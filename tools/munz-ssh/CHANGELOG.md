@@ -3,6 +3,42 @@
 Neueste Version oben. Jede Version hat einen deutschen und einen englischen Teil.
 Newest version first. Every version has a German and an English part.
 
+## 2.0.1
+
+### Deutsch
+
+Sicherheit
+- Mitschnitt: Ein Server konnte mit einer einzigen Steuersequenz die App zum Absturz bringen, solange ein Mitschnitt lief. Zeilen sind jetzt begrenzt und werden umbrochen
+- Tunnel: „Stoppen“ beendet jetzt auch alle offenen Verbindungen sofort. Höchstens 256 gleichzeitige Verbindungen pro Tunnel, SOCKS5-Handshake mit Zeitlimit
+- Sync: Ein bestätigtes „Ordner löschen“ greift nur noch, wenn der Ordner unverändert ist. Neue oder geänderte Dateien darin bleiben erhalten
+- Sync, Download und Bearbeiten schreiben nicht mehr durch Verknüpfungen (Symlinks, Junctions) im Zielordner
+- Host-Keys: Fragen zwei Verbindungen gleichzeitig nach demselben Server, überschreibt eine veraltete Bestätigung keinen neueren Schlüssel mehr
+- SSH-Aufbau mit Zeitlimit, auch wenn ein Server nach der TCP-Verbindung schweigt. Die Zeit für die Host-Key-Rückfrage zählt nicht mit
+- Import: Export-Dateien höchstens 32 MiB, Argon2-Werte aus fremden Dateien enger begrenzt
+- Hinweis beim Start eines Mitschnitts, dass er Klartext speichert
+
+Geändert
+- Befehle ausführen: höchstens 16 Verbindungen gleichzeitig über alle Ausführungen
+- Interne Abläufe gegen Rennen abgesichert (Sync-Worker, Sitzungs- und Ausführungs-IDs, temporäre Dateien)
+- Build- und Release-Workflows nutzen fest gepinnte Actions, Oberflächentests sind jetzt Pflicht
+
+### English
+
+Security
+- Recording: a server could crash the app with a single control sequence while a recording was running. Lines are now limited and wrapped
+- Tunnels: “Stop” now also closes all open connections immediately. At most 256 concurrent connections per tunnel, SOCKS5 handshake with a timeout
+- Sync: a confirmed “delete folder” only applies if the folder is unchanged. New or changed files inside are kept
+- Sync, download and edit no longer write through links (symlinks, junctions) in the target folder
+- Host keys: if two connections ask about the same server at once, an outdated confirmation no longer overwrites a newer key
+- SSH setup has a timeout, even if a server goes silent after the TCP connection. Time spent on the host key prompt does not count
+- Import: export files at most 32 MiB, tighter limits for Argon2 values from foreign files
+- Notice when a recording starts that it is saved as plain text
+
+Changed
+- Run commands: at most 16 concurrent connections across all runs
+- Internal flows hardened against races (sync workers, session and run IDs, temporary files)
+- Build and release workflows use pinned actions, UI tests are now required
+
 ## 2.0.0
 
 ### Deutsch

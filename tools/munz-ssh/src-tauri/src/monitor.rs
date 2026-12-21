@@ -37,8 +37,8 @@ impl SessionHost for MonHost {
     async fn confirm_host_key(&self, q: HostKeyQuestion) -> bool {
         session::ask_host_key(&self.app, &format!("monitor:{}", self.server_id), q).await
     }
-    fn save_known_host(&self, kh: KnownHost) -> bool {
-        session::save_known_host(&self.app, kh)
+    fn save_known_host(&self, kh: KnownHost, expected: Option<&str>) -> bool {
+        session::save_known_host(&self.app, kh, expected)
     }
     fn kex_negotiated(&self, host: &str, port: u16, info: &crate::ssh::KexInfo) {
         session::record_kex(&self.app, host, port, info);

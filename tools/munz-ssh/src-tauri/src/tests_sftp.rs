@@ -25,7 +25,7 @@ impl Verifier for TestVerifier {
     fn confirm(&self, _q: HostKeyQuestion) -> BoxFut<'_, bool> {
         Box::pin(async { true })
     }
-    fn save(&self, _kh: KnownHost) -> bool {
+    fn save(&self, _kh: KnownHost, _expected: Option<&str>) -> bool {
         true
     }
 }

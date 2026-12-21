@@ -54,11 +54,28 @@ pub fn join(dir: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+/// Ist der Pfad eine Verknüpfung (Symlink, unter Windows auch Junction)? Fehlt er, nein.
+pub fn is_link(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(false)
+}
+
+/// Wie [`join`], lehnt aber ab, wenn das Ergebnis schon als Verknüpfung existiert.
+/// Befund F-01: Sonst könnte ein Download oder Sync durch einen Symlink oder Junction-Ordner
+/// im Zielordner außerhalb davon schreiben. Der Sync folgt Verknüpfungen auch beim Einlesen nicht.
+pub fn join_nolink(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let p = join(dir, name)?;
+    if is_link(&p) {
+        return Err(crate::i18n::trf("rust.safename.verknuepfung", &[("v1", p.display().to_string())]));
+    }
+    Ok(p)
+}
+
 /// Relativen Pfad mit `/` (z. B. aus dem Sync) unter einen Ordner hängen, jedes Stück geprüft.
+/// Kein Stück darf eine Verknüpfung sein (F-01).
 pub fn join_rel(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let mut p = root.to_path_buf();
     for part in rel.split('/') {
-        p = join(&p, part)?;
+        p = join_nolink(&p, part)?;
     }
     Ok(p)
 }
@@ -107,5 +124,21 @@ mod tests {
         assert!(join_rel(d, "src/main.rs").is_ok());
         assert!(join_rel(d, "src/../../x").is_err());
         assert!(join_rel(d, r"src/..\x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_refused() {
+        let dir = std::env::temp_dir().join(format!("munz-safename-{}", std::process::id()));
+        let outside = dir.join("draussen");
+        let root = dir.join("ziel");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        assert!(join_rel(&root, "link/x.txt").is_err());
+        assert!(join_rel(&root, "link").is_err());
+        assert!(join_nolink(&root, "link").is_err());
+        assert!(join_rel(&root, "normal/x.txt").is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

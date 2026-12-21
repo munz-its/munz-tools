@@ -38,7 +38,8 @@ pub trait Verifier: Send + Sync + 'static {
     fn status(&self, state: &'static str);
     fn known(&self, host: &str, port: u16) -> Result<Option<KnownHost>, ()>;
     fn confirm(&self, q: HostKeyQuestion) -> BoxFut<'_, bool>;
-    fn save(&self, kh: KnownHost) -> bool;
+    /// `expected`: Fingerabdruck, der vor der Rückfrage gespeichert war (None = keiner).
+    fn save(&self, kh: KnownHost, expected: Option<&str>) -> bool;
     /// Ausgehandelter Schlüsseltausch der ersten Verbindung
     fn kex(&self, _host: &str, _port: u16, _info: &ssh::KexInfo) {}
 }
@@ -97,9 +98,9 @@ impl SessionHost for SftpHost {
             None => false,
         }
     }
-    fn save_known_host(&self, kh: KnownHost) -> bool {
+    fn save_known_host(&self, kh: KnownHost, expected: Option<&str>) -> bool {
         match (&self.pinned, &self.verifier) {
-            (None, Some(v)) => v.save(kh),
+            (None, Some(v)) => v.save(kh, expected),
             _ => false,
         }
     }

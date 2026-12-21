@@ -3126,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "munz-ssh"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",

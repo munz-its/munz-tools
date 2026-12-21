@@ -156,7 +156,7 @@ pub async fn plan(conn: &Conn, dir: Direction, sources: Vec<SourceSpec>, dest_di
                     .await?
                     .ok_or_else(|| crate::i18n::trf("rust.transfer.existiert_nicht_mehr", &[("path", s.path.clone())]))?;
                 let name = sftp::file_name(&s.path);
-                let base = match crate::safename::join(Path::new(&dest_dir), &name) {
+                let base = match crate::safename::join_nolink(Path::new(&dest_dir), &name) {
                     Ok(p) => p.to_string_lossy().to_string(),
                     Err(why) => {
                         skipped.push(crate::i18n::trf("rust.transfer.uebersprungen", &[("why", why.to_string())]));
@@ -170,7 +170,7 @@ pub async fn plan(conn: &Conn, dir: Direction, sources: Vec<SourceSpec>, dest_di
                     while let Some((rdir, ldir)) = stack.pop() {
                         for e in conn.list(&rdir).await? {
                             let rp = sftp::join(&rdir, &e.name);
-                            let lp = match crate::safename::join(Path::new(&ldir), &e.name) {
+                            let lp = match crate::safename::join_nolink(Path::new(&ldir), &e.name) {
                                 Ok(p) => p.to_string_lossy().to_string(),
                                 Err(why) => {
                                     skipped.push(crate::i18n::trf("rust.transfer.uebersprungen", &[("why", why.to_string())]));
@@ -736,6 +736,10 @@ impl Engine {
                 let tmp = job.tmp.clone();
                 let size = job.size;
                 tokio::task::spawn_blocking(move || {
+                    // F-22: Liegt an der Stelle eine Verknüpfung, nicht durch sie hindurch schreiben
+                    if crate::safename::is_link(std::path::Path::new(&tmp)) {
+                        return Err(std::io::Error::other(crate::i18n::trf("rust.safename.verknuepfung", &[("v1", tmp.to_string())])));
+                    }
                     let f = std::fs::File::create(&tmp)?;
                     f.set_len(size)
                 })

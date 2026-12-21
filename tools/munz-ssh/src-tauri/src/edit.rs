@@ -92,7 +92,7 @@ impl EditManager {
         let n = self.counter.fetch_add(1, Ordering::SeqCst);
         let dir = self.root.join(n.to_string());
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let local = crate::safename::join(&dir, &sftp::file_name(remote))?;
+        let local = crate::safename::join_nolink(&dir, &sftp::file_name(remote))?;
         {
             let f = std::fs::File::create(&local).map_err(|e| e.to_string())?;
             f.set_len(size).map_err(|e| e.to_string())?;

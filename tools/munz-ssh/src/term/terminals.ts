@@ -376,6 +376,8 @@ export async function toggleLog(paneId: string) {
     } else {
       const path = await api.sshLogStart(s.sessionId);
       updatePane(paneId, { log: { path, started: Date.now() }, savedLog: null });
+      // F-08/F-18: Der Mitschnitt ist Klartext. Einmal pro Start daran erinnern.
+      st.toast(t("term.terminals.mitschnitt_klartext_hinweis"));
     }
   } catch (e) {
     st.fail(e);

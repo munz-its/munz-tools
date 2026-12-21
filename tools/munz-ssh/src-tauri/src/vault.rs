@@ -362,10 +362,14 @@ pub fn kek_from_signature_v2(signature: &[u8], secret: &[u8], challenge: &[u8]) 
     out
 }
 
-/// Argon2-Werte aus Dateien nur in sinnvollen Grenzen annehmen (Befund N2).
-/// Speicher 8 MiB bis 1 GiB, 1 bis 10 Durchläufe, 1 bis 8 Threads.
+/// Argon2-Werte aus Dateien nur in sinnvollen Grenzen annehmen (Befund N2, F-05).
+/// Speicher 8 bis 256 MiB (das Vierfache des eigenen Werts), 1 bis 10 Durchläufe, 1 bis 8 Threads.
+/// Die Werte stehen unverschlüsselt in der Datei und werden vor der Passwortprüfung benutzt.
+/// Eine präparierte Datei darf deshalb keine Rechnung mit 1 GiB auslösen.
+pub(crate) const ARGON_M_MAX: u32 = 4 * ARGON_M;
+
 pub(crate) fn argon_params_ok(m: u32, t: u32, p: u32) -> bool {
-    (8 * 1024..=1024 * 1024).contains(&m) && (1..=10).contains(&t) && (1..=8).contains(&p)
+    (8 * 1024..=ARGON_M_MAX).contains(&m) && (1..=10).contains(&t) && (1..=8).contains(&p)
 }
 
 /// Schlüssel aus dem Wiederherstellungsschlüssel ableiten (Argon2id).
@@ -671,7 +675,10 @@ impl Vault {
         let tmp = self.dir.join(format!("{VAULT_FILE}.tmp"));
         {
             use std::io::Write;
-            let mut fh = fs::File::create(&tmp)?;
+            // F-22: Temp-Datei immer neu anlegen, Reste vorher entfernen. Liegt dort eine
+            // Verknüpfung, entfernt remove_file nur die Verknüpfung, nie ihr Ziel.
+            let _ = fs::remove_file(&tmp);
+            let mut fh = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
             fh.write_all(&json)?;
             fh.sync_all()?;
         }

@@ -6,6 +6,7 @@
 //! So lässt sich der Kern gegen einen echten OpenSSH-Server testen.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -136,7 +137,9 @@ pub trait SessionHost: Send + Sync + 'static {
     fn known_host(&self, host: &str, port: u16) -> Result<Option<KnownHost>, ()>;
     /// Nutzer fragen. `true` = Schlüssel vertrauen.
     fn confirm_host_key(&self, q: HostKeyQuestion) -> impl Future<Output = bool> + Send;
-    fn save_known_host(&self, kh: KnownHost) -> bool;
+    /// `expected`: Fingerabdruck vor der Rückfrage (None = kein Eintrag). Ist der Eintrag
+    /// inzwischen ein anderer, wird nicht gespeichert (F-06).
+    fn save_known_host(&self, kh: KnownHost, expected: Option<&str>) -> bool;
     /// Login war erfolgreich.
     fn authenticated(&self);
     /// Fingerprint, den der Server gerade vorgezeigt hat.
@@ -157,7 +160,14 @@ pub struct Client<H: SessionHost> {
     host: Arc<H>,
     hostname: String,
     port: u16,
+    /// Läuft gerade die Host-Key-Rückfrage? Diese Zeit zählt nicht zum Zeitlimit (F-07).
+    asking: Arc<AtomicBool>,
 }
+
+/// Zeitlimit für den SSH-Handshake ohne die Zeit, in der der Nutzer den Host-Key prüft (F-07).
+const HANDSHAKE_SECS: u32 = 30;
+/// Zeitlimit für die Anmeldung. Sie läuft ohne Rückfragen an den Nutzer.
+const AUTH_SECS: u64 = 60;
 
 impl<H: SessionHost> client::Handler for Client<H> {
     type Error = russh::Error;
@@ -173,6 +183,7 @@ impl<H: SessionHost> client::Handler for Client<H> {
             Ok(e) => e,
             Err(()) => return Ok(false),
         };
+        let expected = existing.as_ref().map(|k| k.fingerprint.clone());
         let (kind, old) = match existing {
             Some(k) if k.fingerprint == fingerprint => return Ok(true),
             Some(k) => ("changed", Some(k.fingerprint)),
@@ -180,6 +191,7 @@ impl<H: SessionHost> client::Handler for Client<H> {
         };
 
         self.host.status("hostkey");
+        self.asking.store(true, Ordering::SeqCst);
         let accept = self
             .host
             .confirm_host_key(HostKeyQuestion {
@@ -191,17 +203,21 @@ impl<H: SessionHost> client::Handler for Client<H> {
                 old_fingerprint: old,
             })
             .await;
+        self.asking.store(false, Ordering::SeqCst);
         if !accept {
             return Ok(false);
         }
-        Ok(self.host.save_known_host(KnownHost {
-            host: self.hostname.clone(),
-            port: self.port,
-            algorithm,
-            fingerprint,
-            public_key: key.to_openssh().unwrap_or_default(),
-            added_at: now_secs(),
-        }))
+        Ok(self.host.save_known_host(
+            KnownHost {
+                host: self.hostname.clone(),
+                port: self.port,
+                algorithm,
+                fingerprint,
+                public_key: key.to_openssh().unwrap_or_default(),
+                added_at: now_secs(),
+            },
+            expected.as_deref(),
+        ))
     }
 
     async fn kex_done(
@@ -231,6 +247,33 @@ pub fn ssh_err(e: russh::Error) -> String {
     }
 }
 
+/// Wartet auf `fut`, bricht aber nach `secs` Sekunden ab. Sekunden, in denen `paused` gesetzt
+/// ist (Nutzer prüft den Host-Key), zählen nicht mit.
+async fn with_idle_limit<T>(
+    fut: impl std::future::Future<Output = T>,
+    paused: &AtomicBool,
+    secs: u32,
+    err: impl FnOnce() -> String,
+) -> Result<T, String> {
+    tokio::pin!(fut);
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.tick().await;
+    let mut waited = 0u32;
+    loop {
+        tokio::select! {
+            r = &mut fut => return Ok(r),
+            _ = tick.tick() => {
+                if !paused.load(Ordering::SeqCst) {
+                    waited += 1;
+                    if waited >= secs {
+                        return Err(err());
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// TCP-Verbindung, Handshake mit Host-Key-Prüfung und Login.
 pub async fn connect<H: SessionHost>(host: Arc<H>, t: &Target) -> Result<Handle<Client<H>>, String> {
     let stream = tokio::time::timeout(
@@ -255,13 +298,19 @@ pub async fn connect<H: SessionHost>(host: Arc<H>, t: &Target) -> Result<Handle<
         },
         ..Default::default()
     });
-    let handler = Client { host: host.clone(), hostname: t.host.clone(), port: t.port };
-    let mut handle = client::connect_stream(config, stream, handler)
-        .await
+    let asking = Arc::new(AtomicBool::new(false));
+    let handler = Client { host: host.clone(), hostname: t.host.clone(), port: t.port, asking: asking.clone() };
+    let mut handle =
+        with_idle_limit(client::connect_stream(config, stream, handler), &asking, HANDSHAKE_SECS, || {
+            crate::i18n::trf("rust.ssh.handshake_zeitueberschreitung", &[("v1", t.host.to_string()), ("v2", t.port.to_string())])
+        })
+        .await?
         .map_err(ssh_err)?;
 
     host.status("authenticating");
-    authenticate(&mut handle, &t.username, &t.auth).await?;
+    tokio::time::timeout(Duration::from_secs(AUTH_SECS), authenticate(&mut handle, &t.username, &t.auth))
+        .await
+        .map_err(|_| crate::i18n::trf("rust.ssh.handshake_zeitueberschreitung", &[("v1", t.host.to_string()), ("v2", t.port.to_string())]))??;
     host.authenticated();
     Ok(handle)
 }
@@ -451,6 +500,30 @@ pub(crate) mod tests {
     //! Live-Tests gegen einen lokalen OpenSSH-Server.
     //! Laufen nur, wenn MUNZ_TEST_SSH_PORT gesetzt ist.
     use super::*;
+
+    /// F-07: Ein Server, der nach TCP nicht mehr antwortet, hält den Aufbau nicht endlos fest.
+    #[tokio::test]
+    async fn idle_limit_cuts_silent_handshake() {
+        let flag = AtomicBool::new(false);
+        let t0 = std::time::Instant::now();
+        let r = with_idle_limit(std::future::pending::<()>(), &flag, 1, || "zu lange".into()).await;
+        assert_eq!(r, Err("zu lange".to_string()));
+        assert!(t0.elapsed() < Duration::from_secs(4));
+    }
+
+    /// Die Zeit der Host-Key-Rückfrage zählt nicht mit.
+    #[tokio::test]
+    async fn idle_limit_pauses_while_asking() {
+        let flag = AtomicBool::new(true);
+        let r = tokio::time::timeout(
+            Duration::from_millis(2500),
+            with_idle_limit(std::future::pending::<()>(), &flag, 1, || "zu lange".into()),
+        )
+        .await;
+        assert!(r.is_err(), "darf während der Rückfrage nicht abbrechen");
+        let r = with_idle_limit(async { 7 }, &flag, 1, String::new).await;
+        assert_eq!(r, Ok(7));
+    }
     use std::sync::Mutex;
 
     pub(crate) struct TestHost {
@@ -493,11 +566,8 @@ pub(crate) mod tests {
             self.asked.lock().unwrap().push(q);
             self.accept
         }
-        fn save_known_host(&self, kh: KnownHost) -> bool {
-            let mut k = self.known.lock().unwrap();
-            k.retain(|x| !(x.host == kh.host && x.port == kh.port));
-            k.push(kh);
-            true
+        fn save_known_host(&self, kh: KnownHost, expected: Option<&str>) -> bool {
+            crate::session::replace_known(&mut self.known.lock().unwrap(), kh, expected)
         }
         fn authenticated(&self) {}
         fn kex_negotiated(&self, _host: &str, _port: u16, info: &KexInfo) {

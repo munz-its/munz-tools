@@ -476,7 +476,13 @@ async fn download_to(
     let dir = dst.parent().map(Path::to_path_buf).unwrap_or_else(|| local_root.to_path_buf());
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let tmp = dir.join(tmp_name(&dst.file_name().unwrap_or_default().to_string_lossy()));
-    std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    // F-22: Temp-Datei immer neu anlegen. Reste eines abgebrochenen Laufs vorher entfernen,
+    // aber nie durch eine Verknüpfung hindurch schreiben.
+    if crate::safename::is_link(&tmp) {
+        return Err(crate::i18n::trf("rust.safename.verknuepfung", &[("v1", tmp.display().to_string())]));
+    }
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let res = async {
         if meta.size > 0 {
             c.download_range(&src, &tmp, 0, meta.size, &|_| {}, cancel).await?;
@@ -696,6 +702,36 @@ async fn now_meta(c: &Conn, root: &Path, remote_root: &str, rel: &str) -> Result
     Ok((l, r))
 }
 
+/// Befund F-13: Ein Ordner wird nur gelöscht, wenn er noch genau so ist wie beim Planen.
+/// Auf der anderen Seite weiterhin weg, darin nur Dateien und Ordner aus dem letzten Abgleich,
+/// keine neue, keine geänderte. Sonst bleibt die Entscheidung offen und der nächste Lauf plant neu.
+async fn dir_still_deletable(c: &Conn, def: &SyncDef, root: &Path, base: &Base, p: &Pending) -> Result<(), String> {
+    let rel = p.path.as_str();
+    let moved = || crate::i18n::trf("rust.sync.hat_sich_inzwischen_geaendert_und", &[("rel", rel.to_string())]);
+    let ex = Excludes::new(&def.excludes);
+    let (scan, other_side) = if p.side == "local" {
+        let s = scan_local(&lpath(root, rel)?, &ex).map_err(|_| moved())?;
+        (s, c.stat(&rpath(&def.remote_dir, rel)).await?.is_some())
+    } else {
+        let s = scan_remote(c, &rpath(&def.remote_dir, rel), &ex).await.map_err(|_| moved())?;
+        (s, lpath(root, rel)?.exists())
+    };
+    if other_side || !scan.skipped.is_empty() || scan.files.len() != p.files {
+        return Err(moved());
+    }
+    for (f, m) in &scan.files {
+        let Some(b) = base.files.get(&format!("{rel}/{f}")) else { return Err(moved()) };
+        let then = if p.side == "local" { b.lm } else { b.rm };
+        if changed(m, b.size, then) {
+            return Err(moved());
+        }
+    }
+    if scan.dirs.iter().any(|d| !base.dirs.contains(&format!("{rel}/{d}"))) {
+        return Err(moved());
+    }
+    Ok(())
+}
+
 /// Führt die Entscheidungen aus. Hat sich eine Datei inzwischen geändert, bleibt sie offen.
 pub async fn resolve(
     c: &Conn,
@@ -714,6 +750,10 @@ pub async fn resolve(
         let rel = p.path.as_str();
         let step: Result<(), String> = async {
             if p.is_dir {
+                if d.action == "delete" {
+                    // F-13: Ordner nur löschen, wenn er noch so ist wie beim Planen
+                    dir_still_deletable(c, def, &root, &base, p).await?;
+                }
                 match (p.side, d.action.as_str()) {
                     ("local", "delete") => delete_local(&root, rel)?,
                     ("remote", "delete") => c.delete_recursive(&rpath(&def.remote_dir, rel)).await?,
@@ -813,8 +853,8 @@ impl Verifier for SyncVerifier {
             session::ask_host_key(&self.app, &key, q).await
         })
     }
-    fn save(&self, kh: KnownHost) -> bool {
-        session::save_known_host(&self.app, kh)
+    fn save(&self, kh: KnownHost, expected: Option<&str>) -> bool {
+        session::save_known_host(&self.app, kh, expected)
     }
     fn kex(&self, host: &str, port: u16, info: &crate::ssh::KexInfo) {
         session::record_kex(&self.app, host, port, info);
@@ -903,8 +943,9 @@ fn worker(app: &AppHandle, id: &str) -> AppResult<Arc<Worker>> {
         auto: Mutex::new(None),
         gen: Default::default(),
     });
-    workers().lock().unwrap().insert(id.to_string(), w.clone());
-    Ok(w)
+    // F-02: Hat ein anderer Aufruf inzwischen einen Worker angelegt, gilt dieser.
+    // So gibt es pro Sync immer genau einen Worker und damit eine `busy`-Sperre.
+    Ok(workers().lock().unwrap().entry(id.to_string()).or_insert(w).clone())
 }
 
 /// Verbindung holen oder aufbauen. Zugangsdaten kommen beim ersten Mal aus dem Tresor.
