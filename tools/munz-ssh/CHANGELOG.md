@@ -21,6 +21,7 @@ Geändert
 - Befehle ausführen: höchstens 16 Verbindungen gleichzeitig über alle Ausführungen
 - Interne Abläufe gegen Rennen abgesichert (Sync-Worker, Sitzungs- und Ausführungs-IDs, temporäre Dateien)
 - Build- und Release-Workflows nutzen fest gepinnte Actions, Oberflächentests sind jetzt Pflicht
+- Tauri 2.13 und aktuelle, kompatible Versionen aller Abhängigkeiten
 
 ### English
 
@@ -38,6 +39,7 @@ Changed
 - Run commands: at most 16 concurrent connections across all runs
 - Internal flows hardened against races (sync workers, session and run IDs, temporary files)
 - Build and release workflows use pinned actions, UI tests are now required
+- Tauri 2.13 and current, compatible versions of all dependencies
 
 ## 2.0.0
 

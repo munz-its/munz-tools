@@ -26,6 +26,10 @@ Signed-off-by: Vorname Nachname <mail@example.com>
 
 Am einfachsten mit `git commit -s`. Fehlt die Zeile, schlägt die Prüfung im Pull Request fehl. Nachträglich ergänzen: `git commit --amend -s` oder `git rebase --signoff main`.
 
+### Abhängigkeiten
+
+Dependabot bringt nur kompatible Updates, gesammelt einmal pro Woche. Vor jedem Release zusätzlich im Ordner des Tools `cargo update` ausführen, danach `npm run licenses`. Tauri in Rust und `@tauri-apps` in npm immer gemeinsam auf dieselbe Nebenversion heben. Brechende Updates, vor allem der Krypto-Pakete, kommen als eigener, geplanter Pull Request.
+
 ### Sicherheit
 
 Sicherheitslücken nicht als Issue melden, siehe [SECURITY.md](SECURITY.md).
@@ -55,6 +59,10 @@ Signed-off-by: First Last <mail@example.com>
 ```
 
 Easiest with `git commit -s`. Without it the pull request check fails. To add it later: `git commit --amend -s` or `git rebase --signoff main`.
+
+### Dependencies
+
+Dependabot only brings compatible updates, grouped once a week. Before every release also run `cargo update` in the tool's folder, then `npm run licenses`. Always raise Tauri in Rust and `@tauri-apps` in npm to the same minor version together. Breaking updates, especially of the crypto crates, come as a separate, planned pull request.
 
 ### Security
 
