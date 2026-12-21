@@ -1,4 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
+#
+# Regeln für automatische Updates.
+# - Kompatible Updates kommen gesammelt in einem PR pro Woche und Ökosystem.
+# - Brechende Updates (neue Hauptversion, bei 0.x auch die zweite Stelle) kommen nicht
+#   automatisch. Sie werden geplant und von Hand umgesetzt, vor allem die Krypto-Pakete
+#   des Tresors (aes-gcm, argon2, hkdf, rand, ...), deren Dateiformat gleich bleiben muss.
+# - Tauri (Rust) und @tauri-apps (npm) müssen in Haupt- und Nebenversion gleich sein.
+#   Nebenversionen von Tauri werden deshalb auf beiden Seiten gemeinsam von Hand gehoben.
+# - Sicherheitsupdates laufen unabhängig von diesen Regeln.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -8,6 +17,12 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@tauri-apps/*"
+        update-types: ["version-update:semver-minor"]
     commit-message:
       prefix: "munz-ssh"
   - package-ecosystem: cargo
@@ -17,11 +32,20 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+        update-types: ["patch"]
+    ignore:
+      # Bei 0.x-Paketen ist die zweite Stelle eine brechende Änderung. Kompatible
+      # Nebenversionen holt vor jedem Release `cargo update` (siehe CONTRIBUTING.md).
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     commit-message:
       prefix: "munz-ssh"
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
     commit-message:
       prefix: "ci"

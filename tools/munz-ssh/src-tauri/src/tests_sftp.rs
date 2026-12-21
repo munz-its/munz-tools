@@ -258,7 +258,19 @@ async fn live_conflicts_keep_permissions_and_cancel() {
         .unwrap();
     let slow = EngineConfig { max_conns: 2, split_bytes: 8 * 1024 * 1024, chunk_bytes: 1024 * 1024, verify: true };
     g.commit(&plan.batch_id, HashMap::new(), slow).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Abbrechen, sobald die ersten Bytes laufen. Eine feste Wartezeit war auf schnellen
+    // Rechnern zu lang: Die Übertragung war schon fertig, bevor abgebrochen wurde.
+    let started = std::time::Instant::now();
+    loop {
+        let snap = g.engine_if_started().unwrap().snapshot();
+        let job = snap.jobs.iter().find(|j| j.name == "abbruch.bin");
+        if job.is_some_and(|j| j.bytes > 0 || j.state == JobState::Running) {
+            break;
+        }
+        assert!(!job.is_some_and(|j| matches!(j.state, JobState::Done | JobState::Failed)), "fertig vor dem Abbruch");
+        assert!(started.elapsed() < Duration::from_secs(30), "Übertragung startet nicht");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
     g.engine_if_started().unwrap().cancel(&[plan.batch_id.clone()]);
     wait_idle(&g).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
