@@ -78,8 +78,8 @@ impl SessionHost for ExecHost {
     async fn confirm_host_key(&self, q: HostKeyQuestion) -> bool {
         session::ask_host_key(&self.app, &format!("{}:{}", self.run_id, self.server_id), q).await
     }
-    fn save_known_host(&self, kh: KnownHost) -> bool {
-        session::save_known_host(&self.app, kh)
+    fn save_known_host(&self, kh: KnownHost, expected: Option<&str>) -> bool {
+        session::save_known_host(&self.app, kh, expected)
     }
     fn kex_negotiated(&self, host: &str, port: u16, info: &crate::ssh::KexInfo) {
         session::record_kex(&self.app, host, port, info);
@@ -162,6 +162,22 @@ async fn run_one(host: Arc<ExecHost>, target: Target, command: String) {
     }
 }
 
+/// Höchstzahl gleichzeitiger Verbindungen aller Ausführungen zusammen (F-10).
+const PARALLEL_TOTAL: usize = 16;
+
+fn global_limit() -> &'static Semaphore {
+    static S: std::sync::OnceLock<Semaphore> = std::sync::OnceLock::new();
+    S.get_or_init(|| Semaphore::new(PARALLEL_TOTAL))
+}
+
+/// Führt `job` aus, sobald die Grenze dieser Ausführung und die Grenze über alle
+/// Ausführungen (F-10) es erlauben.
+async fn limited(run: Arc<Semaphore>, job: impl std::future::Future<Output = ()>) {
+    let Ok(_run) = run.acquire_owned().await else { return };
+    let Ok(_all) = global_limit().acquire().await else { return };
+    job.await;
+}
+
 #[tauri::command]
 pub fn exec_run(app: AppHandle, run_id: String, jobs: Vec<ExecJob>) -> AppResult<()> {
     let state = app.state::<AppState>();
@@ -177,19 +193,21 @@ pub fn exec_run(app: AppHandle, run_id: String, jobs: Vec<ExecJob>) -> AppResult
             .map(|j| target_for(d, &j.server_id).map(|(t, _)| (j.server_id, t, j.command)))
             .collect::<AppResult<_>>()?
     };
+    // Sperre über die ganze Anlage, damit kein zweiter Aufruf dazwischen dieselbe ID belegt
+    let mut runs = state.runs.lock().unwrap();
+    runs.retain(|_, hs| hs.iter().any(|h| !h.inner().is_finished()));
+    // F-11: Eine noch laufende Ausführung wird nie verdrängt, sonst wäre sie nicht mehr abbrechbar
+    if runs.contains_key(&run_id) {
+        return Err(AppError::Invalid(crate::i18n::tr("rust.exec.laeuft_schon")));
+    }
     let sem = Arc::new(Semaphore::new(PARALLEL));
     let started = Instant::now();
     let mut handles = Vec::new();
     for (server_id, target, command) in targets {
         let host = Arc::new(ExecHost { app: app.clone(), run_id: run_id.clone(), server_id, started });
         let sem = sem.clone();
-        handles.push(tauri::async_runtime::spawn(async move {
-            let Ok(_permit) = sem.acquire_owned().await else { return };
-            run_one(host, target, command).await;
-        }));
+        handles.push(tauri::async_runtime::spawn(limited(sem, run_one(host, target, command))));
     }
-    let mut runs = state.runs.lock().unwrap();
-    runs.retain(|_, hs| hs.iter().any(|h| !h.inner().is_finished()));
     runs.insert(run_id, handles);
     Ok(())
 }
@@ -231,5 +249,37 @@ mod tests {
         let text = String::from_utf8_lossy(&out);
         assert!(text.contains("grüß") && text.contains("fehler"));
         assert_eq!(code, Some(3));
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// F-10: Mehrere Ausführungen zusammen überschreiten die Gesamtgrenze nicht.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn global_limit_across_runs() {
+        let now = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let mut hs = Vec::new();
+        for _ in 0..4 {
+            let sem = Arc::new(Semaphore::new(PARALLEL));
+            for _ in 0..PARALLEL {
+                let (now, peak) = (now.clone(), peak.clone());
+                hs.push(tokio::spawn(limited(sem.clone(), async move {
+                    let n = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(n, Ordering::SeqCst);
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    now.fetch_sub(1, Ordering::SeqCst);
+                })));
+            }
+        }
+        for h in hs {
+            h.await.unwrap();
+        }
+        let p = peak.load(Ordering::SeqCst);
+        assert!(p <= PARALLEL_TOTAL, "{p} gleichzeitig");
+        assert!(p > PARALLEL, "Grenze pro Ausführung allein hätte {PARALLEL} ergeben, gemessen {p}");
     }
 }

@@ -95,8 +95,8 @@ impl SessionHost for TauriHost {
         ask_host_key(&self.app, &self.session_id, q).await
     }
 
-    fn save_known_host(&self, kh: KnownHost) -> bool {
-        save_known_host(&self.app, kh)
+    fn save_known_host(&self, kh: KnownHost, expected: Option<&str>) -> bool {
+        save_known_host(&self.app, kh, expected)
     }
 
     fn kex_negotiated(&self, host: &str, port: u16, info: &KexInfo) {
@@ -178,16 +178,36 @@ pub async fn ask_host_key(app: &AppHandle, session_id: &str, q: HostKeyQuestion)
     accept
 }
 
-pub fn save_known_host(app: &AppHandle, kh: KnownHost) -> bool {
+pub fn save_known_host(app: &AppHandle, kh: KnownHost, expected: Option<&str>) -> bool {
     let state = app.state::<AppState>();
     let mut v = state.vault.lock().unwrap();
     v.update(|d| {
-        d.known_hosts
-            .retain(|k| !(k.host.eq_ignore_ascii_case(&kh.host) && k.port == kh.port));
-        d.known_hosts.push(kh);
-        Ok(())
+        if replace_known(&mut d.known_hosts, kh, expected) {
+            Ok(())
+        } else {
+            Err(crate::error::AppError::Invalid(crate::i18n::tr("rust.session.host_key_inzwischen_geaendert")))
+        }
     })
     .is_ok()
+}
+
+/// Host-Key nur ersetzen, wenn der Eintrag noch so ist wie vor der Rückfrage (F-06).
+///
+/// Zwei Verbindungen zum selben Server können gleichzeitig fragen. Hat die andere inzwischen
+/// einen anderen Schlüssel gespeichert, gilt diese Bestätigung als überholt und wird abgelehnt,
+/// statt den neueren Eintrag still zu überschreiben. Steht schon derselbe Schlüssel drin: passt.
+pub fn replace_known(list: &mut Vec<KnownHost>, kh: KnownHost, expected: Option<&str>) -> bool {
+    let same = |k: &KnownHost| k.host.eq_ignore_ascii_case(&kh.host) && k.port == kh.port;
+    let current = list.iter().find(|k| same(k)).map(|k| k.fingerprint.clone());
+    if current.as_deref() == Some(kh.fingerprint.as_str()) {
+        return true;
+    }
+    if current.as_deref() != expected {
+        return false;
+    }
+    list.retain(|k| !same(k));
+    list.push(kh);
+    true
 }
 
 /// Schlüsseltausch im Tresor festhalten und bei Bedarf die Warnung auslösen.
@@ -220,5 +240,35 @@ pub fn record_kex(app: &AppHandle, host: &str, port: u16, info: &KexInfo) {
             "pqc-warning",
             PqcWarningEvent { host: host.to_string(), port, kex: info.kex.clone(), kind },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kh(fp: &str) -> KnownHost {
+        KnownHost { host: "srv".into(), port: 22, algorithm: "ssh-ed25519".into(), fingerprint: fp.into(), public_key: String::new(), added_at: 0 }
+    }
+
+    /// F-06: Eine überholte Bestätigung überschreibt keinen inzwischen gespeicherten Schlüssel.
+    #[test]
+    fn stale_confirmation_does_not_overwrite() {
+        let mut list = Vec::new();
+        // Erste Verbindung: neu, bestätigt
+        assert!(replace_known(&mut list, kh("A"), None));
+        // Zweite Verbindung hatte vor dem Speichern von A "kein Eintrag" gelesen und B bestätigt
+        assert!(!replace_known(&mut list, kh("B"), None));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].fingerprint, "A");
+        // Gleicher Schlüssel wie schon gespeichert: in Ordnung
+        assert!(replace_known(&mut list, kh("A"), None));
+        // Geänderter Schlüssel mit passendem Vorstand: wird ersetzt
+        assert!(replace_known(&mut list, kh("C"), Some("A")));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].fingerprint, "C");
+        // Bestätigung auf Grundlage von A ist nach C überholt
+        assert!(!replace_known(&mut list, kh("D"), Some("A")));
+        assert_eq!(list[0].fingerprint, "C");
     }
 }

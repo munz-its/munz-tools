@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 
 use chrono::Local;
 
+/// Höchste Zeilenbreite im Mitschnitt. Längere Zeilen werden umbrochen, Cursor-Sprünge
+/// begrenzt. Ohne Grenze reicht eine Ausgabe wie `ESC[99999999999C` und ein Zeichen,
+/// um Milliarden Leerzeichen anzulegen und die App mit vollem Speicher abstürzen zu lassen.
+const MAX_COL: usize = 4096;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Esc {
     /// Normaler Text
@@ -73,6 +78,10 @@ impl LogWriter {
     }
 
     fn put(&mut self, c: char) {
+        if self.col >= MAX_COL {
+            // Überlange Zeile: wie ein Terminal umbrechen statt endlos zu puffern
+            self.newline();
+        }
         if self.col < self.line.len() {
             self.line[self.col] = c;
         } else {
@@ -111,8 +120,8 @@ impl LogWriter {
                 _ => self.line.truncate(self.col),
             },
             b'D' => self.col = self.col.saturating_sub(n.max(1)),
-            b'C' => self.col += n.max(1),
-            b'G' => self.col = n.max(1) - 1,
+            b'C' => self.col = self.col.saturating_add(n.max(1)).min(MAX_COL - 1),
+            b'G' => self.col = (n.max(1) - 1).min(MAX_COL - 1),
             b'P' => {
                 // Zeichen löschen
                 let end = (self.col + n.max(1)).min(self.line.len());
@@ -247,6 +256,29 @@ mod tests {
             &[b"\x1b[01;32mtester@vm\x1b[00m:\x1b[01;34m~\x1b[00m$ ls\r\n", b"\x1b]0;tester@vm: ~\x07a.txt  b\xc3\xa4r.txt\r\n"],
         );
         assert_eq!(out, vec!["tester@vm:~$ ls", "a.txt  bär.txt"]);
+    }
+
+    #[test]
+    fn huge_cursor_jump_stays_bounded() {
+        let dir = tempdir();
+        // Befund F-04: früher Milliarden Leerzeichen im Speicher
+        let out = body(&dir, &[b"a\x1b[99999999999Cb\n", b"\x1b[18446744073709551615Gc\n", b"\x1b[99999999999C\x1b[99999999999Cd\n"]);
+        assert_eq!(out.len(), 3);
+        for l in &out {
+            assert!(l.chars().count() <= MAX_COL, "Zeile zu lang: {}", l.len());
+        }
+        assert!(out[0].starts_with('a') && out[0].ends_with('b'));
+        assert!(out[2].ends_with('d'));
+    }
+
+    #[test]
+    fn endless_line_is_wrapped() {
+        let dir = tempdir();
+        let long = vec![b'x'; MAX_COL * 3 + 5];
+        let out = body(&dir, &[&long, b"\n"]);
+        assert_eq!(out.len(), 4);
+        assert!(out.iter().all(|l| l.len() <= MAX_COL));
+        assert_eq!(out.iter().map(|l| l.len()).sum::<usize>(), MAX_COL * 3 + 5);
     }
 
     #[test]

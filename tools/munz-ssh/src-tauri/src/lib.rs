@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+
+// Befund F-17: Unter Linux und macOS gibt es für Windows Hello und DPAPI nur Ersatz zum Testen,
+// der Geheimnisse nicht schützt. Ein Release-Build für diese Systeme darf deshalb nicht entstehen.
+// Tests und Entwicklung (Debug-Build, auch die E2E-Tests unter Linux) bleiben möglich.
+#[cfg(all(not(windows), not(debug_assertions)))]
+compile_error!("Munz SSH: Release-Builds nur für Windows. Hello- und DPAPI-Ersatz auf anderen Systemen ist nicht sicher.");
 mod commands;
 mod i18n;
 mod logging;

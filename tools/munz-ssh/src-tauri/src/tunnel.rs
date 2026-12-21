@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use russh::client::Handle;
 use serde::Serialize;
@@ -18,6 +20,12 @@ use crate::session;
 use crate::ssh::{self, Client, HostKeyQuestion, SessionHost};
 use crate::state::AppState;
 use crate::vault::{KnownHost, Tunnel};
+
+/// Höchstzahl gleichzeitiger Verbindungen pro Tunnel (F-14). Mehr braucht kein Browser,
+/// und ein Programm auf dem PC kann den Tunnel so nicht mit Verbindungen fluten.
+const MAX_CONNS: usize = 256;
+/// Zeit für den SOCKS5-Handshake (F-15). Ein Client, der nichts schickt, belegt nichts dauerhaft.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct TunHost {
     app: AppHandle,
@@ -35,8 +43,8 @@ impl SessionHost for TunHost {
     async fn confirm_host_key(&self, q: HostKeyQuestion) -> bool {
         session::ask_host_key(&self.app, &format!("tunnel:{}", self.tunnel_id), q).await
     }
-    fn save_known_host(&self, kh: KnownHost) -> bool {
-        session::save_known_host(&self.app, kh)
+    fn save_known_host(&self, kh: KnownHost, expected: Option<&str>) -> bool {
+        session::save_known_host(&self.app, kh, expected)
     }
     fn kex_negotiated(&self, host: &str, port: u16, info: &crate::ssh::KexInfo) {
         session::record_kex(&self.app, host, port, info);
@@ -98,6 +106,14 @@ impl Link {
     }
 }
 
+/// SOCKS5-Handshake mit Zeitlimit. Läuft die Zeit ab, gilt er als abgebrochen.
+async fn socks_handshake_timed(s: &mut TcpStream, limit: Duration) -> std::io::Result<Option<(String, u16)>> {
+    match tokio::time::timeout(limit, socks_handshake(s)).await {
+        Ok(r) => r,
+        Err(_) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "SOCKS5-Handshake: Zeitüberschreitung")),
+    }
+}
+
 /// SOCKS5 ohne Anmeldung, nur CONNECT. Gibt Ziel-Host und Port zurück.
 async fn socks_handshake(s: &mut TcpStream) -> std::io::Result<Option<(String, u16)>> {
     let mut head = [0u8; 2];
@@ -151,7 +167,7 @@ async fn serve(link: Arc<Link>, t: Tunnel, mut sock: TcpStream) -> Result<(), St
     let peer = sock.peer_addr().map(|a| a.port()).unwrap_or(0) as u32;
     let socks = t.kind == "socks";
     let (host, port) = if socks {
-        match socks_handshake(&mut sock).await.map_err(|e| e.to_string())? {
+        match socks_handshake_timed(&mut sock, HANDSHAKE_TIMEOUT).await.map_err(|e| e.to_string())? {
             Some(x) => x,
             None => return Ok(()),
         }
@@ -185,11 +201,9 @@ async fn run_tunnel(app: AppHandle, server_id: String, t: Tunnel, listener: TcpL
         return;
     }
     emit(&app, &t.id, &server_id, "running", None, 0);
-    loop {
-        let Ok((sock, _)) = listener.accept().await else { continue };
-        let _ = sock.set_nodelay(true);
+    accept_loop(listener, MAX_CONNS, move |sock| {
         let (app2, sid, t2, link2, c2) = (app.clone(), server_id.clone(), t.clone(), link.clone(), conns.clone());
-        tauri::async_runtime::spawn(async move {
+        async move {
             let n = c2.fetch_add(1, Ordering::SeqCst) + 1;
             emit(&app2, &t2.id, &sid, "running", None, n);
             let res = serve(link2, t2.clone(), sock).await;
@@ -198,7 +212,40 @@ async fn run_tunnel(app: AppHandle, server_id: String, t: Tunnel, listener: TcpL
                 Ok(()) => emit(&app2, &t2.id, &sid, "running", None, n),
                 Err(e) => emit(&app2, &t2.id, &sid, "running", Some(e), n),
             }
-        });
+        }
+    })
+    .await;
+}
+
+/// Nimmt Verbindungen an und bedient jede in einem eigenen Task.
+///
+/// Alle Verbindungs-Tasks liegen in einem `JoinSet`, der diesem Task gehört. Wird der Tunnel
+/// gestoppt und dieser Task abgebrochen, bricht der `JoinSet` beim Aufräumen jede offene
+/// Weiterleitung mit ab (F-03). Über `max` hinaus werden neue Verbindungen sofort geschlossen (F-14).
+async fn accept_loop<F, Fut>(listener: TcpListener, max: usize, mut handle: F)
+where
+    F: FnMut(TcpStream) -> Fut,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let mut set = tokio::task::JoinSet::new();
+    loop {
+        tokio::select! {
+            r = listener.accept() => {
+                let Ok((sock, _)) = r else {
+                    // z. B. keine freien Handles mehr: kurz warten statt Dauerschleife
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                };
+                while set.try_join_next().is_some() {}
+                if set.len() >= max {
+                    drop(sock);
+                    continue;
+                }
+                let _ = sock.set_nodelay(true);
+                set.spawn(handle(sock));
+            }
+            Some(_) = set.join_next(), if !set.is_empty() => {}
+        }
     }
 }
 
@@ -287,6 +334,60 @@ mod tests {
         let got = socks_handshake(&mut s).await.unwrap();
         client.await.unwrap();
         assert_eq!(got, Some(("example.org".to_string(), 443)));
+    }
+
+    /// F-15: Ein Client, der nach dem Verbinden nichts schickt, hält den Handshake nicht offen.
+    #[tokio::test]
+    async fn socks_handshake_times_out() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let _client = TcpStream::connect(addr).await.unwrap();
+        let (mut s, _) = l.accept().await.unwrap();
+        let t0 = std::time::Instant::now();
+        let got = socks_handshake_timed(&mut s, Duration::from_millis(200)).await;
+        assert!(got.is_err());
+        assert!(t0.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Verbindung, die der Handler offen hält, bis sie abgebrochen wird.
+    async fn hold(mut sock: TcpStream) {
+        let mut buf = [0u8; 1];
+        let _ = sock.read(&mut buf).await;
+        std::future::pending::<()>().await;
+    }
+
+    /// Wartet, bis die Gegenseite schließt (EOF oder Fehler). true = geschlossen.
+    async fn closed(c: &mut TcpStream) -> bool {
+        let mut buf = [0u8; 1];
+        matches!(tokio::time::timeout(Duration::from_secs(3), c.read(&mut buf)).await, Ok(Ok(0)) | Ok(Err(_)))
+    }
+
+    /// F-03: Tunnel stoppen beendet auch bereits offene Verbindungen.
+    #[tokio::test]
+    async fn stopping_closes_open_connections() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let task = tokio::spawn(accept_loop(l, 8, hold));
+        let mut a = TcpStream::connect(addr).await.unwrap();
+        let mut b = TcpStream::connect(addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        task.abort();
+        assert!(closed(&mut a).await, "erste Verbindung blieb offen");
+        assert!(closed(&mut b).await, "zweite Verbindung blieb offen");
+    }
+
+    /// F-14: Über der Grenze wird eine neue Verbindung sofort geschlossen.
+    #[tokio::test]
+    async fn connection_limit() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let task = tokio::spawn(accept_loop(l, 2, hold));
+        let _a = TcpStream::connect(addr).await.unwrap();
+        let _b = TcpStream::connect(addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        assert!(closed(&mut c).await, "dritte Verbindung hätte abgelehnt werden müssen");
+        task.abort();
     }
 
     /// Lokaler Tunnel über den Testserver zu dessen SSH-Port: Banner kommt durch.

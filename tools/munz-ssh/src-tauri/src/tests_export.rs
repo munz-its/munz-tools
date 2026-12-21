@@ -272,4 +272,28 @@ fn import_rejects_absurd_argon_params() {
     let bad = serde_json::to_vec(&env).unwrap();
     let err = decrypt(&bad, "Gruene-Wiese-2026!").err().unwrap().to_string();
     assert!(err.contains("beschädigt"), "{err}");
+    // F-05: Auch 1 GiB (bisher erlaubt) und mehr als 10 Durchläufe werden vor jeder Rechnung abgelehnt
+    for (field, value) in [("m_cost", 1024u64 * 1024), ("m_cost", 512 * 1024), ("t_cost", 11), ("p_cost", 9)] {
+        let mut env: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        env[field] = serde_json::json!(value);
+        let t0 = std::time::Instant::now();
+        let err = decrypt(&serde_json::to_vec(&env).unwrap(), "Gruene-Wiese-2026!").err().unwrap().to_string();
+        assert!(err.contains("beschädigt"), "{field}={value}: {err}");
+        assert!(t0.elapsed() < std::time::Duration::from_millis(200), "{field}={value} wurde gerechnet");
+    }
+}
+
+/// F-05: Übergroße Import-Dateien werden nicht in den Speicher gelesen.
+#[test]
+fn import_rejects_huge_file() {
+    let dir = std::env::temp_dir().join(format!("munz-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("riesig.munzssh");
+    let f = std::fs::File::create(&p).unwrap();
+    f.set_len(crate::export::IMPORT_MAX_BYTES + 1).unwrap();
+    let err = crate::export::read_import(p.to_str().unwrap()).err().unwrap().to_string();
+    assert!(err.contains("zu groß"), "{err}");
+    std::fs::write(&p, b"{}").unwrap();
+    assert_eq!(crate::export::read_import(p.to_str().unwrap()).unwrap(), b"{}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

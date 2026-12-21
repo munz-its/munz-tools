@@ -47,8 +47,8 @@ impl Verifier for TauriVerifier {
     fn confirm(&self, q: HostKeyQuestion) -> BoxFut<'_, bool> {
         Box::pin(session::ask_host_key(&self.app, &self.tab_id, q))
     }
-    fn save(&self, kh: KnownHost) -> bool {
-        session::save_known_host(&self.app, kh)
+    fn save(&self, kh: KnownHost, expected: Option<&str>) -> bool {
+        session::save_known_host(&self.app, kh, expected)
     }
     fn kex(&self, host: &str, port: u16, info: &crate::ssh::KexInfo) {
         session::record_kex(&self.app, host, port, info);

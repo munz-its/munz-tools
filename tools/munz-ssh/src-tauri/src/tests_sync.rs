@@ -115,7 +115,7 @@ impl Verifier for Yes {
     fn confirm(&self, _q: HostKeyQuestion) -> BoxFut<'_, bool> {
         Box::pin(async { true })
     }
-    fn save(&self, _kh: KnownHost) -> bool {
+    fn save(&self, _kh: KnownHost, _expected: Option<&str>) -> bool {
         true
     }
 }
@@ -231,6 +231,24 @@ async fn live_sync() {
     let (_, pending) = run_once(&c, &def, &base_file, &cancel, &none).await.unwrap();
     let d = pending.iter().find(|p| p.is_dir).expect("Ordner-Löschung");
     assert_eq!((d.path.as_str(), d.side, d.files), ("sub", "remote", 1));
+    // F-13: Kommt zwischen Planen und Entscheiden eine Datei dazu, wird der Ordner nicht gelöscht
+    write(&rp("sub/neu.txt"), "neu", 1_700_000_500);
+    let (r, done) = resolve(&c, &def, &base_file, &pending, &[Decision { key: d.key.clone(), action: "delete".into() }], &cancel).await;
+    assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+    assert!(done.is_empty());
+    assert_eq!(read(&rp("sub/neu.txt")), "neu");
+    // Ebenso bei einer geänderten Datei darin
+    std::fs::remove_file(rp("sub/neu.txt")).unwrap();
+    let inner = std::fs::read_dir(rp("sub")).unwrap().next().unwrap().unwrap().path();
+    let before = std::fs::read(&inner).unwrap();
+    let before_mtime = filetime::FileTime::from_last_modification_time(&std::fs::metadata(&inner).unwrap());
+    write(&inner, "geaendert und laenger", 1_700_000_600);
+    let (r, _) = resolve(&c, &def, &base_file, &pending, &[Decision { key: d.key.clone(), action: "delete".into() }], &cancel).await;
+    assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+    assert!(rp("sub").exists());
+    // Wieder wie beim Planen: jetzt wird gelöscht
+    std::fs::write(&inner, &before).unwrap();
+    filetime::set_file_mtime(&inner, before_mtime).unwrap();
     let (r, _) = resolve(&c, &def, &base_file, &pending, &[Decision { key: d.key.clone(), action: "delete".into() }], &cancel).await;
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     assert!(!rp("sub").exists());

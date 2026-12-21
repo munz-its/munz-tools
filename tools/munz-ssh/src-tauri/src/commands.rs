@@ -739,7 +739,15 @@ pub fn ssh_connect(
         (ConnectParams { target, cols: cols.clamp(10, 1000), rows: rows.clamp(5, 500) }, label, shown)
     };
     let (tx, rx) = mpsc::unbounded_channel();
-    state.sessions.lock().unwrap().insert(session_id.clone(), tx);
+    {
+        // F-12: Eine belegte Sitzungs-ID nie überschreiben. Sonst räumt das Ende der alten
+        // Sitzung den Eintrag der neuen ab.
+        let mut sessions = state.sessions.lock().unwrap();
+        if sessions.contains_key(&session_id) {
+            return Err(AppError::Invalid(crate::i18n::tr("rust.commands.sitzung_laeuft_schon")));
+        }
+        sessions.insert(session_id.clone(), tx);
+    }
     let slot: session::LogSlot = Default::default();
     state.logs.lock().unwrap().insert(session_id.clone(), SessionLog { slot: slot.clone(), label, target: shown });
     session::spawn(app.clone(), session_id, Some(server_id), params, on_data, rx, slot);
@@ -823,10 +831,35 @@ pub fn logs_open(app: tauri::AppHandle, state: State<'_, AppState>) -> AppResult
 /// Meldung der Oberfläche ins Protokoll (nur Fehler und Warnungen, gekürzt).
 #[tauri::command]
 pub fn log_write(level: String, message: String) {
-    let msg: String = message.chars().take(500).collect();
+    if !ui_log_allowed(std::time::Instant::now()) {
+        return;
+    }
+    let msg = clean_ui_log(&message);
     match level.as_str() {
         "error" => log::error!(target: "munz_ssh::ui", "{msg}"),
         _ => log::warn!(target: "munz_ssh::ui", "{msg}"),
+    }
+}
+
+/// F-19: Meldung der Oberfläche einzeilig und gekürzt. Zeilenumbrüche und Steuerzeichen
+/// würden sonst eigene, gefälschte Protokollzeilen erlauben.
+fn clean_ui_log(message: &str) -> String {
+    message.chars().take(500).map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+/// F-19: Höchstens 60 Meldungen der Oberfläche pro Minute, damit das Protokoll nicht vollläuft.
+fn ui_log_allowed(now: std::time::Instant) -> bool {
+    static WINDOW: std::sync::Mutex<Option<(std::time::Instant, u32)>> = std::sync::Mutex::new(None);
+    let mut w = WINDOW.lock().unwrap();
+    match w.as_mut() {
+        Some((start, n)) if now.duration_since(*start) < std::time::Duration::from_secs(60) => {
+            *n += 1;
+            *n <= 60
+        }
+        _ => {
+            *w = Some((now, 1));
+            true
+        }
     }
 }
 
@@ -841,5 +874,25 @@ pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
     AppInfo {
         version: app.package_info().version.to_string(),
         data_dir: state.data_dir.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod ui_log_tests {
+    use super::*;
+
+    #[test]
+    fn ui_log_is_one_line_and_short() {
+        let m = clean_ui_log("echt\n2026-12-21 [ERROR] gefälscht\r\x1b[31m");
+        assert!(!m.contains('\n') && !m.contains('\r') && !m.contains('\x1b'));
+        assert_eq!(clean_ui_log(&"x".repeat(2000)).len(), 500);
+    }
+
+    #[test]
+    fn ui_log_rate_limit() {
+        let t = std::time::Instant::now();
+        let ok = (0..100).filter(|_| ui_log_allowed(t)).count();
+        assert_eq!(ok, 60);
+        assert!(ui_log_allowed(t + std::time::Duration::from_secs(61)));
     }
 }
