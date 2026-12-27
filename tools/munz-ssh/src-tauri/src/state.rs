@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -66,6 +66,30 @@ impl AppState {
     pub fn touch(&self) {
         self.last_activity.store(now_secs(), Ordering::Relaxed);
     }
+
+    /// Läuft gerade eine Aufgabe, die eine Sperre abbrechen würde?
+    /// Übertragungen, Ordner-Syncs und Befehlsläufe. Offene Terminals und Tabs zählen nicht.
+    pub fn tasks_running(&self) -> bool {
+        let groups: Vec<_> = self.sftp.lock().unwrap().values().cloned().collect();
+        if groups.iter().any(|g| g.engine_if_started().is_some_and(|e| !e.is_idle())) {
+            return true;
+        }
+        if self.runs.lock().unwrap().values().any(|hs| hs.iter().any(|h| !h.inner().is_finished())) {
+            return true;
+        }
+        crate::sync::any_running()
+    }
+}
+
+/// Windows wurde gesperrt, während eine Aufgabe lief: Zeitpunkt, 0 = nichts vorgemerkt.
+static WIN_LOCK_PENDING: AtomicI64 = AtomicI64::new(0);
+/// Sperre wegen laufender Aufgabe aufgeschoben (nur für das Protokoll)
+static DEFERRED: AtomicBool = AtomicBool::new(false);
+
+fn defer_note(reason: &str) {
+    if !DEFERRED.swap(true, Ordering::SeqCst) {
+        log::info!("Automatische Sperre ({reason}) aufgeschoben, bis laufende Aufgaben fertig sind");
+    }
 }
 
 /// Tresor sperren und die Oberfläche informieren. SSH-Sitzungen laufen weiter.
@@ -97,7 +121,26 @@ pub fn spawn_watchers(app: AppHandle) {
             let state = a.state::<AppState>();
             let unlocked = state.vault.lock().unwrap().is_unlocked();
             if !unlocked {
+                WIN_LOCK_PENDING.store(0, Ordering::SeqCst);
+                DEFERRED.store(false, Ordering::SeqCst);
                 continue;
+            }
+            // Während Übertragungen, Syncs oder Befehlsläufen wird nicht gesperrt, danach sofort
+            let busy = state.tasks_running();
+            let pending = WIN_LOCK_PENDING.load(Ordering::SeqCst);
+            if pending != 0 {
+                if state.last_activity.load(Ordering::Relaxed) > pending {
+                    // Nutzer ist zurück und arbeitet wieder: Vormerkung verfällt
+                    WIN_LOCK_PENDING.store(0, Ordering::SeqCst);
+                } else if busy {
+                    defer_note("windows");
+                    continue;
+                } else {
+                    WIN_LOCK_PENDING.store(0, Ordering::SeqCst);
+                    DEFERRED.store(false, Ordering::SeqCst);
+                    lock_vault(&a, "windows");
+                    continue;
+                }
             }
             let limit = state.settings.lock().unwrap().lock_minutes as i64 * 60;
             // 0 = nie automatisch sperren (Windows-Sperre gilt weiter)
@@ -106,6 +149,11 @@ pub fn spawn_watchers(app: AppHandle) {
             }
             let idle = now_secs() - state.last_activity.load(Ordering::Relaxed);
             if idle >= limit {
+                if busy {
+                    defer_note("inactivity");
+                    continue;
+                }
+                DEFERRED.store(false, Ordering::SeqCst);
                 lock_vault(&a, "inactivity");
             }
         }
@@ -120,7 +168,12 @@ pub fn spawn_watchers(app: AppHandle) {
                 std::thread::sleep(std::time::Duration::from_millis(1500));
                 let locked = crate::winlock::session_locked().unwrap_or(false);
                 if locked && !was_locked {
-                    lock_vault(&a, "windows");
+                    if a.state::<AppState>().tasks_running() {
+                        // Erst nach dem Ende der laufenden Aufgaben sperren (Prüfung alle 5 s oben)
+                        WIN_LOCK_PENDING.store(now_secs(), Ordering::SeqCst);
+                    } else {
+                        lock_vault(&a, "windows");
+                    }
                 }
                 was_locked = locked;
             }

@@ -38,6 +38,8 @@ mod tunnel;
 #[cfg(test)]
 mod tests_sftp;
 #[cfg(test)]
+mod tests_netsim;
+#[cfg(test)]
 mod tests_sync;
 #[cfg(test)]
 mod tests_export;

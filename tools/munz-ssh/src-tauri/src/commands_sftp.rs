@@ -132,6 +132,7 @@ fn group(state: &AppState, tab_id: &str) -> AppResult<Arc<SftpGroup>> {
 fn engine_config(state: &AppState) -> EngineConfig {
     let s = state.settings.lock().unwrap();
     EngineConfig {
+        auto: s.transfer_auto,
         max_conns: s.transfer_connections as usize,
         split_bytes: s.transfer_split_mb as u64 * 1024 * 1024,
         chunk_bytes: s.transfer_chunk_mb as u64 * 1024 * 1024,

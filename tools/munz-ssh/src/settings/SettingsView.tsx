@@ -230,12 +230,17 @@ export function SettingsView() {
         {page === "files" && (
           <>
       <section className="sgroup">
+        <Row title={t("settings.settingsView.uebertragung_automatisch")} desc={t("settings.settingsView.uebertragung_automatisch_desc")}>
+          <Toggle label={t("settings.settingsView.uebertragung_automatisch")} checked={settings.transfer_auto} onChange={(v) => save({ transfer_auto: v })} />
+        </Row>
+        {!settings.transfer_auto && (
+          <>
         <Row title={t("settings.settingsView.verbindungen")} desc={t("settings.settingsView.gleichzeitige_sftp_verbindungen_pro_serv")} htmlFor="s-conn">
           <Select
             id="s-conn"
             value={settings.transfer_connections}
             onChange={(v) => save({ transfer_connections: v })}
-            options={[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ value: n, label: String(n) }))}
+            options={Array.from({ length: 16 }, (_, i) => i + 1).map((n) => ({ value: n, label: String(n) }))}
           />
         </Row>
         <Row title={t("settings.settingsView.aufteilen_ab")} desc={t("settings.settingsView.groessere_dateien_laufen_in_stuecken")} htmlFor="s-split">
@@ -254,6 +259,8 @@ export function SettingsView() {
             options={[4, 8, 16, 32, 64, 128].map((n) => ({ value: n, label: `${n} MB`, disabled: n > settings.transfer_split_mb }))}
           />
         </Row>
+          </>
+        )}
         <Row
           title={t("settings.settingsView.vs_code")}
           htmlFor="s-code"

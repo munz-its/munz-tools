@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Ausnahmen für cargo audit. Jede Ausnahme mit Begründung und Bedingung zum Entfernen.
+
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0724, zbus 5.19.0 (D-Bus, nur Linux).
+    # Kommt nur über tauri-plugin-opener und tauri-plugin-single-instance, beide nur für Linux-Ziele.
+    # Munz SSH wird ausschließlich für Windows gebaut, zbus ist in der ausgelieferten App nicht enthalten.
+    # Behoben erst in zbus 6.9.0; die Plugins verlangen noch zbus ^5 (Stand 27.12.2026).
+    # Entfernen, sobald beide Plugins zbus >= 6.9 nutzen: dann cargo update und diese Zeile löschen.
+    "RUSTSEC-2026-0724",
+]

@@ -76,7 +76,7 @@ fn group() -> (Arc<SftpGroup>, Arc<TestSink>) {
 
 fn cfg() -> EngineConfig {
     // Kleine Werte, damit auch Testdateien aufgeteilt werden
-    EngineConfig { max_conns: 8, split_bytes: 8 * 1024 * 1024, chunk_bytes: 3 * 1024 * 1024, verify: true }
+    EngineConfig { auto: false, max_conns: 8, split_bytes: 8 * 1024 * 1024, chunk_bytes: 3 * 1024 * 1024, verify: true }
 }
 
 fn random_file(path: &std::path::Path, size: usize) {
@@ -155,7 +155,7 @@ async fn live_parallel_transfer_roundtrip() {
     assert_eq!(big.chunks, 9);
     assert_eq!(big.note.as_deref(), Some("SHA-256 geprüft"));
     let local_hash = crate::transfer::sha256_file(&src.join("gross.bin")).unwrap();
-    assert_eq!(c.sha256(&format!("{base}/projekt/gross.bin")).await.unwrap().unwrap(), local_hash);
+    assert_eq!(c.sha256(&format!("{base}/projekt/gross.bin"), 0).await.unwrap().unwrap(), local_hash);
     let remote_list = c.list(&format!("{base}/projekt/sub/tief")).await.unwrap();
     assert_eq!(remote_list.len(), 1);
     // Keine Temp-Dateien übrig
@@ -256,7 +256,7 @@ async fn live_conflicts_keep_permissions_and_cancel() {
         .plan(Direction::Up, vec![SourceSpec { path: big.to_string_lossy().into(), recursive: false }], base.clone())
         .await
         .unwrap();
-    let slow = EngineConfig { max_conns: 2, split_bytes: 8 * 1024 * 1024, chunk_bytes: 1024 * 1024, verify: true };
+    let slow = EngineConfig { auto: false, max_conns: 2, split_bytes: 8 * 1024 * 1024, chunk_bytes: 1024 * 1024, verify: true };
     g.commit(&plan.batch_id, HashMap::new(), slow).await.unwrap();
     // Abbrechen, sobald die ersten Bytes laufen. Eine feste Wartezeit war auf schnellen
     // Rechnern zu lang: Die Übertragung war schon fertig, bevor abgebrochen wurde.

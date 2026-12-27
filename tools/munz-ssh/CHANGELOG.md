@@ -3,6 +3,74 @@
 Neueste Version oben. Jede Version hat einen deutschen und einen englischen Teil.
 Newest version first. Every version has a German and an English part.
 
+## 2.1.0
+
+### Deutsch
+
+Übertragungen: stabiler
+- Langsame Leitungen: Übertragungen brechen nicht mehr mit „Zeitüberschreitung bei der SFTP-Anfrage“ ab. Wie viele Daten pro Verbindung gleichzeitig angefragt sind, richtet sich jetzt nach dem gemessenen Tempo. Getestet mit einer nachgebildeten 2-Mbit/s-Leitung: 2.0.1 brach einen 20-MB-Download nach knapp 4 Minuten ab und schickte dabei das Dreifache der Datei über die Leitung, 2.1.0 ist nach 81 Sekunden fertig
+- Hängende Verbindungen erkennt die App daran, dass 60 Sekunden lang gar keine Antwort kommt, nicht mehr an einem starren Limit pro Anfrage
+- Nach einem Verbindungsabbruch geht es an der bestätigten Stelle weiter statt wieder bei Byte 0
+- Vorübergehende Fehler (Leitung, Verbindung) werden bis zu 6-mal mit steigender Pause wiederholt, ein Versuch mit Fortschritt zählt nicht mit. Endgültige Fehler (keine Berechtigung, Datei fehlt, Speicher voll) werden sofort gemeldet
+- Große Dateien bleiben auch nach einem Fehler geteilt und laufen nicht mehr über eine einzige Verbindung weiter
+- Tresor: Während Übertragungen, Syncs oder Befehlsläufen sperrt die App nicht automatisch, weder nach Inaktivität noch bei Windows-Sperre. Die Sperre folgt direkt nach dem Ende der Aufgabe. Wird der Tresor von Hand gesperrt, pausiert die Warteschlange und läuft nach dem Entsperren weiter
+- SHA-256-Prüfung: Zeitlimit nach Dateigröße und kein Hängen mehr bei Servern, die nur SFTP erlauben. Ist die Prüfung dort nicht möglich, bleibt die Datei erhalten (Größe geprüft) und die Liste zeigt einen Hinweis
+- Behoben: Wurde die Stückgröße während einer laufenden Übertragung geändert, konnte ein Download unvollständig gespeichert werden
+- Ordner-Sync: Bricht die Verbindung mitten im Lauf ab, verbindet der Sync neu und läuft einmal erneut, statt jede weitere Datei als Fehler zu melden
+
+Übertragungen: schneller
+- Neuer Automatikmodus (Standard, in den Einstellungen abschaltbar): Munz SSH startet mit 4 Verbindungen und nimmt weitere dazu, solange das gemessene Tempo steigt, bis höchstens 16. Bringt eine Stufe nichts, geht es zurück. Lehnt der Server weitere Verbindungen ab, bleibt es bei der aktuellen Zahl
+- Viele kleine Dateien: Jede Verbindung überträgt bis zu 32 Dateien gleichzeitig statt nacheinander. Getestet mit 300 kleinen Dateien bei 60 ms Ping und 2 Verbindungen: Upload 2,9 statt 49 Sekunden, Download 0,7 statt 19 Sekunden
+- Teilung im Automatikmodus nach der Zahl möglicher Verbindungen: etwa 2 Teile pro Verbindung, 16 MB bis 1 GB pro Teil. Eine 4,5-GB-Datei hat 32 Teile statt 280
+- Manuell sind jetzt 1 bis 16 Verbindungen einstellbar
+- Dateien, die während einer laufenden Übertragung dazukommen, bekommen freie Verbindungen sofort
+- Eine große Datei belegt höchstens die Hälfte der Verbindungen, solange kleine Dateien warten
+- Dateien ab 16 MB werden auch unter der Teilungsgrenze geteilt, wenn sonst Verbindungen frei blieben
+- Stücke einer Datei laufen über dieselbe Verbindung ohne Pause weiter, statt die Datei für jedes Stück neu zu öffnen
+- Kleine Dateien beim Upload: rund 5 statt 8 Anfragen nacheinander. Anlegen, Rechte und Zeit laufen über ein Handle
+- Größere Blöcke bis 256 KB, wenn der Server es erlaubt
+- Ordnerbäume: Einlesen und Anlegen der Ordner laufen parallel
+- Verschlüsselung: AES-GCM wird vor ChaCha20 bevorzugt, auf PCs mit AES-Befehlen im Prozessor deutlich schneller. SSH, SFTP und Prüfsumme im Release-Build auf Tempo optimiert
+
+Anzeige
+- Die Transferliste zeigt Wiederholungen und den Hinweis „Pausiert: Tresor entsperren, um fortzusetzen“
+- „Verbindungen“ zählt nur Verbindungen, die gerade übertragen. Das Tempo springt beim Start nicht mehr kurz nach oben
+- Die Liste behält höchstens 2000 fertige Einträge und zeichnet nur sichtbare Zeilen
+- Wiederholungen und Fehler stehen im Protokoll
+
+### English
+
+Transfers: more reliable
+- Slow lines: transfers no longer abort with “SFTP request timed out”. How much data is requested at once per connection now follows the measured speed. Tested with a simulated 2 Mbit/s line: 2.0.1 aborted a 20 MB download after almost 4 minutes and sent three times the file over the line, 2.1.0 finishes in 81 seconds
+- A hanging connection is detected when no answer at all arrives for 60 seconds, no longer by a fixed limit per request
+- After a connection drop, the transfer continues from the confirmed position instead of starting again at byte 0
+- Temporary errors (line, connection) are retried up to 6 times with increasing pauses, an attempt that made progress does not count. Permanent errors (permission denied, file missing, disk full) are reported immediately
+- Large files stay split after an error and no longer continue over a single connection
+- Vault: while transfers, syncs or command runs are active, the app does not lock automatically, neither after inactivity nor when Windows locks. It locks right after the task ends. If the vault is locked manually, the queue pauses and continues after unlocking
+- SHA-256 check: timeout based on file size and no more hanging on SFTP-only servers. If the check is not possible there, the file is kept (size checked) and the list shows a note
+- Fixed: changing the chunk size during a running transfer could store a download incompletely
+- Folder sync: if the connection drops during a run, the sync reconnects and runs once more instead of reporting every further file as an error
+
+Transfers: faster
+- New automatic mode (default, can be turned off in the settings): Munz SSH starts with 4 connections and adds more while the measured speed rises, up to 16. If a step brings nothing, it goes back. If the server refuses more connections, it stays at the current number
+- Many small files: each connection sends up to 32 files at the same time instead of one after another. Tested with 300 small files at 60 ms ping and 2 connections: upload 2.9 instead of 49 seconds, download 0.7 instead of 19 seconds
+- Splitting in automatic mode follows the possible number of connections: about 2 parts per connection, 16 MB to 1 GB per part. A 4.5 GB file has 32 parts instead of 280
+- Manual mode now allows 1 to 16 connections
+- Files added during a running transfer get free connections immediately
+- A large file uses at most half of the connections while small files are waiting
+- Files from 16 MB are split even below the split threshold if connections would otherwise stay idle
+- Chunks of a file continue over the same connection without a pause instead of reopening the file for every chunk
+- Small file uploads: about 5 instead of 8 requests in sequence. Create, permissions and time go through one handle
+- Larger blocks up to 256 KB if the server allows it
+- Folder trees: reading and creating folders run in parallel
+- Encryption: AES-GCM is preferred over ChaCha20, much faster on PCs with AES instructions. SSH, SFTP and checksums optimized for speed in the release build
+
+Display
+- The transfer list shows retries and the note “Paused: unlock the vault to continue”
+- “Connections” only counts connections that are transferring. The speed no longer jumps up briefly at the start
+- The list keeps at most 2000 finished entries and only draws visible rows
+- Retries and errors are written to the log
+
 ## 2.0.1
 
 ### Deutsch
