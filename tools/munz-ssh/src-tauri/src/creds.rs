@@ -56,6 +56,16 @@ impl Creds {
         Ok(t)
     }
 
+    #[cfg(test)]
+    pub fn forget_for_test(&self) {
+        self.forget();
+    }
+
+    #[cfg(test)]
+    pub fn restore_for_test(&self, t: Target) {
+        *self.cached.lock().unwrap() = Some(t);
+    }
+
     fn forget(&self) {
         // Drop von Target löscht Passwort und Key (Zeroizing)
         self.cached.lock().unwrap().take();

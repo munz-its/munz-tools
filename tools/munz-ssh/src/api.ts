@@ -358,6 +358,7 @@ export interface Settings {
   copy_on_select: boolean;
   right_click_paste: boolean;
   confirm_close_tab: boolean;
+  transfer_auto: boolean;
   transfer_connections: number;
   transfer_split_mb: number;
   transfer_chunk_mb: number;
@@ -457,6 +458,8 @@ export interface JobView {
   error: string | null;
   note: string | null;
   chunks: number;
+  /** Zahl der Wiederholungen nach Leitungs- oder Verbindungsfehlern */
+  retries: number;
   seconds: number;
 }
 
@@ -472,6 +475,8 @@ export interface TransferProgress {
   failed: number;
   canceled: number;
   connections: number;
+  /** Tresor gesperrt: Warteschlange wartet auf das Entsperren */
+  paused: boolean;
 }
 
 export interface SftpStatusEvent {

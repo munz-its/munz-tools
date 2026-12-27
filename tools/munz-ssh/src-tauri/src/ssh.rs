@@ -55,6 +55,18 @@ pub const KEX_ALGOS: &[russh::kex::Name] = &[
     russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
 ];
 
+/// Verschlüsselung: AES-GCM zuerst. Es läuft auf praktisch jedem PC mit AES-Befehlen des
+/// Prozessors (AES-NI) deutlich schneller als ChaCha20 und ist ebenso sicher (AEAD).
+/// ChaCha20-Poly1305 für Server ohne GCM, AES-CTR nur als letzte Wahl.
+const CIPHER_ALGOS: &[russh::cipher::Name] = &[
+    russh::cipher::AES_256_GCM,
+    russh::cipher::AES_128_GCM,
+    russh::cipher::CHACHA20_POLY1305,
+    russh::cipher::AES_256_CTR,
+    russh::cipher::AES_192_CTR,
+    russh::cipher::AES_128_CTR,
+];
+
 /// Hybride Post-Quanten-Verfahren aus `KEX_ALGOS`.
 const PQC_KEX: &[russh::kex::Name] = &[
     russh::kex::MLKEM768X25519_SHA256,
@@ -294,6 +306,7 @@ pub async fn connect<H: SessionHost>(host: Arc<H>, t: &Target) -> Result<Handle<
         preferred: russh::Preferred {
             kex: std::borrow::Cow::Borrowed(KEX_ALGOS),
             key: std::borrow::Cow::Borrowed(HOST_KEY_ALGOS),
+            cipher: std::borrow::Cow::Borrowed(CIPHER_ALGOS),
             ..Default::default()
         },
         ..Default::default()

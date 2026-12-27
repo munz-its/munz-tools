@@ -3397,6 +3397,9 @@ dd.tags span {
   padding: 0 16px;
   font-size: 12.5px;
   animation: fadeIn var(--d2) var(--ease);
+  /* Zeilen außerhalb des sichtbaren Bereichs nicht zeichnen (lange Listen) */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 28px;
 }
 .xrow .i {
   color: var(--muted);
@@ -3425,6 +3428,12 @@ dd.tags span {
 .x-state {
   color: var(--text2);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.xfer-paused {
+  color: var(--warn);
+  font-weight: 600;
 }
 .xrow.done .x-state,
 .x-note {

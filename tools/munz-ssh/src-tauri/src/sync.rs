@@ -511,7 +511,7 @@ async fn same_content(c: &Conn, local_root: &Path, remote_root: &str, rel: &str,
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| crate::i18n::trf("rust.sync.text_2", &[("rel", rel.to_string()), ("e", e.to_string())]))?;
-    Ok(c.sha256(&rpath(remote_root, rel)).await?.is_some_and(|rh| rh == lh))
+    Ok(c.sha256(&rpath(remote_root, rel), size).await?.is_some_and(|rh| rh == lh))
 }
 
 /// Lokal löschen: in den Papierkorb.
@@ -554,6 +554,22 @@ fn save_base(path: &Path, base: &Base) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, serde_json::to_vec(base).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// Kennzeichnung für "Verbindung weg, Lauf abgebrochen". Der Aufrufer verbindet neu und
+/// startet den Lauf noch einmal (ein Sync plant jedes Mal neu, das ist sicher).
+const CONN_LOST: &str = "\u{1}conn-lost\u{1}";
+
+fn conn_lost(e: String) -> String {
+    format!("{CONN_LOST}{e}")
+}
+
+pub fn is_conn_lost(e: &str) -> bool {
+    e.starts_with(CONN_LOST)
+}
+
+pub fn strip_conn_lost(e: String) -> String {
+    e.strip_prefix(CONN_LOST).map(str::to_string).unwrap_or(e)
 }
 
 pub async fn run_once(
@@ -621,7 +637,13 @@ pub async fn run_once(
                         Some(r),
                         &crate::i18n::tr(if base.files.contains_key(&f) { "rust.sync.beide_geaendert" } else { "rust.sync.beide_verschieden" }),
                     )),
-                    Err(e) => res.errors.push(e),
+                    Err(e) => {
+                        if c.is_closed() {
+                            let _ = save_base(base_file, &base);
+                            return Err(conn_lost(e));
+                        }
+                        res.errors.push(e)
+                    }
                 }
             }
             Op::Upload(f) => {
@@ -633,7 +655,13 @@ pub async fn run_once(
                         res.uploaded += 1;
                     }
                     Err(e) if e == CANCELED => return Err(e),
-                    Err(e) => res.errors.push(e),
+                    Err(e) => {
+                        if c.is_closed() {
+                            let _ = save_base(base_file, &base);
+                            return Err(conn_lost(e));
+                        }
+                        res.errors.push(e)
+                    }
                 }
             }
             Op::Download(f) => {
@@ -645,7 +673,13 @@ pub async fn run_once(
                         res.downloaded += 1;
                     }
                     Err(e) if e == CANCELED => return Err(e),
-                    Err(e) => res.errors.push(e),
+                    Err(e) => {
+                        if c.is_closed() {
+                            let _ = save_base(base_file, &base);
+                            return Err(conn_lost(e));
+                        }
+                        res.errors.push(e)
+                    }
                 }
             }
             Op::MkdirLocal(_) | Op::MkdirRemote(_) => {}
@@ -948,6 +982,12 @@ fn worker(app: &AppHandle, id: &str) -> AppResult<Arc<Worker>> {
     Ok(workers().lock().unwrap().entry(id.to_string()).or_insert(w).clone())
 }
 
+/// Läuft gerade ein Sync (Verbinden, Einlesen oder Übertragen)?
+pub fn any_running() -> bool {
+    let ws: Vec<_> = workers().lock().unwrap().values().cloned().collect();
+    ws.iter().any(|w| matches!(w.status.lock().unwrap().state, "connecting" | "scanning" | "syncing"))
+}
+
 /// Verbindung holen oder aufbauen. Zugangsdaten kommen beim ersten Mal aus dem Tresor.
 async fn conn<'a>(app: &AppHandle, w: &'a Worker) -> Result<tokio::sync::MutexGuard<'a, Option<Conn>>, String> {
     let mut g = w.conn.lock().await;
@@ -994,31 +1034,45 @@ async fn run_worker(app: &AppHandle, w: &Arc<Worker>) -> Result<(), String> {
     let def = w.def.lock().unwrap().clone();
     let file = base_path(&base_dir(app), &def.id);
     let result = async {
-        let g = conn(app, w).await?;
-        let c = g.as_ref().unwrap();
-        set_state(app, w, |s| {
-            s.state = "scanning";
-            s.error = None;
-            s.done = 0;
-            s.total = 0;
-            s.current.clear();
-        });
-        let app2 = app.clone();
-        let w2 = w.clone();
-        let progress = move |done: usize, total: usize, cur: &str| {
-            set_state(&app2, &w2, |s| {
-                s.state = "syncing";
-                s.done = done;
-                s.total = total;
-                s.current = cur.to_string();
+        // Bricht die Verbindung mitten im Lauf ab: einmal neu verbinden und neu starten
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let g = conn(app, w).await?;
+            let c = g.as_ref().unwrap();
+            set_state(app, w, |s| {
+                s.state = "scanning";
+                s.error = None;
+                s.done = 0;
+                s.total = 0;
+                s.current.clear();
             });
-        };
-        let r = run_once(c, &def, &file, &w.cancel, &progress).await;
-        if r.is_err() && c.is_closed() {
-            drop(g);
-            *w.conn.lock().await = None;
+            let app2 = app.clone();
+            let w2 = w.clone();
+            let progress = move |done: usize, total: usize, cur: &str| {
+                set_state(&app2, &w2, |s| {
+                    s.state = "syncing";
+                    s.done = done;
+                    s.total = total;
+                    s.current = cur.to_string();
+                });
+            };
+            let r = run_once(c, &def, &file, &w.cancel, &progress).await;
+            let closed = c.is_closed();
+            if r.is_err() && closed {
+                drop(g);
+                if let Some(old) = w.conn.lock().await.take() {
+                    old.close().await;
+                }
+            }
+            match r {
+                Err(e) if (is_conn_lost(&e) || closed) && tries < 2 && !w.cancel.load(Ordering::SeqCst) => {
+                    log::warn!("Sync: Verbindung verloren, neuer Versuch ({})", strip_conn_lost(e));
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                r => break r.map_err(strip_conn_lost),
+            }
         }
-        r
     }
     .await;
     match result {

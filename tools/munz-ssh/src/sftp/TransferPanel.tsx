@@ -57,6 +57,7 @@ export function TransferPanel(props: { tabId: string }) {
                 })}</span>
             </>
           )}
+          {active > 0 && p.paused && <span className="xfer-paused">{t("sftp.transferPanel.pausiert_tresor")}</span>}
           {active > 0 && p.connections > 0 && <span>{p.connections === 1 ? t("sftp.transferPanel.t_1_verbindung") : t("sftp.transferPanel.verbindungen", {
             connections: p.connections
           })}</span>}
@@ -87,6 +88,9 @@ export function TransferPanel(props: { tabId: string }) {
                   {j.chunks > 1 ? t("sftp.transferPanel.teile", {
                     chunks: j.chunks
                   }) : ""}
+                  {j.retries > 0 ? (j.retries === 1 ? t("sftp.transferPanel.eine_wiederholung") : t("sftp.transferPanel.wiederholungen", {
+                    n: j.retries
+                  })) : ""}
                 </span>
                 <span className="x-note" title={j.error ?? j.note ?? ""}>
                   {j.error ?? j.note ?? (j.state === "done" && j.seconds > 0 ? formatDuration(j.seconds) : "")}

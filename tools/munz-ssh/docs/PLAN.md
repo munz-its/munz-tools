@@ -47,12 +47,15 @@ Zwischenschritt 0.3.0: komplette Überarbeitung der Oberfläche (siehe "Oberflä
 
 ### Parallele Übertragung
 
-- Pro SFTP-Tab ein Pool mit bis zu 8 Verbindungen (einstellbar 1 bis 8). Erst nach erfolgreichem Login der ersten Verbindung öffnen sich weitere, höchstens 2 gleichzeitig im Aufbau (MaxStartups 10:30:100, fail2ban). Host-Key der Zusatzverbindungen ist auf den der ersten festgelegt. Leerlauf 60 Sekunden, dann schließen sie
-- Pro Verbindung 64 gleichzeitige Anfragen (Pipelining wie OpenSSH), Blockgröße bis 64 KB nach den Grenzen des Servers (limits@openssh.com), SSH-Fenster 8 MB
-- Kleine Dateien am Stück, bis zu 8 gleichzeitig. Ab 64 MB (einstellbar) in Stücke von 16 MB (einstellbar), verteilt auf alle freien Verbindungen
-- Jede Datei zuerst als Temp-Datei (`.name.munz-part` auf dem Server, `name.munz-part` lokal), Größe prüfen, bei geteilten Dateien SHA-256 (lokal und per `sha256sum` auf dem Server), dann atomar umbenennen (posix-rename@openssh.com)
-- Beim Überschreiben bleiben die Rechte der Server-Datei erhalten (z. B. 0600, 0755), Änderungszeit wird übernommen
-- Fehler: Stück bzw. Datei bis zu 3 Versuche über eine neue Verbindung, danach Fehler mit Grund in der Liste. Abbrechen räumt die Temp-Datei weg
+- Pro SFTP-Tab ein Pool mit bis zu 16 Verbindungen. Automatik (Standard seit 2.1.0): Start mit 4, alle 4 s eine Stufe (+2) mehr probieren, behalten bei mindestens 10 % mehr Tempo, sonst zurück und 20 s warten. Lehnt der Server eine weitere Verbindung ab, gilt die aktuelle Zahl als Obergrenze. Manuell 1 bis 16. Jede Verbindung überträgt bis zu 32 kleine Dateien gleichzeitig, solange ihr Rest ins Byte-Budget passt. Teilung in der Automatik ab 64 MB, etwa 2 Teile pro möglicher Verbindung, 16 MB bis 1 GB pro Teil. Erst nach erfolgreichem Login der ersten Verbindung öffnen sich weitere, höchstens 2 gleichzeitig im Aufbau (MaxStartups 10:30:100, fail2ban). Host-Key der Zusatzverbindungen ist auf den der ersten festgelegt. Leerlauf 60 Sekunden, dann schließen sie
+- Pro Verbindung ein Byte-Budget für gleichzeitige Anfragen statt einer festen Zahl: gemessenes Tempo × 4 s, zwischen 256 KB und 8 MB (seit 2.1.0). Blockgröße bis 256 KB nach den Grenzen des Servers (limits@openssh.com) und dem Budget, SSH-Fenster 8 MB
+- Hängen: Fehler erst, wenn 60 s lang keine Antwort kommt. Das Zeitlimit der Bibliothek pro Anfrage (180 s) ist nur ein Sicherheitsnetz
+- Kleine Dateien am Stück, bis zu 8 gleichzeitig. Ab 64 MB (einstellbar) in Stücke von 16 MB (einstellbar). Ab 16 MB auch darunter, wenn sonst Verbindungen frei blieben. Die Stückgröße wird pro Auftrag festgehalten
+- Stücke belegen höchstens die Hälfte der Verbindungen, solange ganze Dateien warten. Ein Worker überträgt weitere Stücke derselben Datei ohne Pause über dasselbe Handle
+- Jede Datei zuerst als Temp-Datei (`.name.munz-part` auf dem Server, `name.munz-part` lokal), Größe prüfen, bei geteilten Dateien SHA-256 (lokal und per `sha256sum` auf dem Server, Zeitlimit nach Größe, Eingabe sofort geschlossen), dann atomar umbenennen (posix-rename@openssh.com). Ist `sha256sum` nicht möglich, nur Hinweis
+- Beim Überschreiben bleiben die Rechte der Server-Datei erhalten (z. B. 0600, 0755), Änderungszeit wird übernommen. Ungeteilte Uploads setzen beides über das offene Handle
+- Fehler: vorübergehende (Leitung, Verbindung) bis 6 Versuche mit Pause 1, 2, 4, 8, 16 s, Fortsetzen an der bestätigten Stelle, ein Versuch mit Fortschritt zählt nicht. Endgültige (Rechte, fehlt, voll) sofort. Abbrechen räumt die Temp-Datei weg
+- Tresor: Während Übertragungen, Syncs und Befehlsläufen sperrt die App nicht automatisch, danach sofort. Bei manueller Sperre pausiert die Warteschlange
 
 ## Oberfläche (0.3.0)
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 [package]
 name = "munz-ssh"
-version = "2.0.1"
+version = "2.1.0"
 license = "GPL-3.0-only"
 repository = "https://github.com/munz-its/munz-tools"
 description = "SSH- und SFTP-Client für Windows von Munz Tools"
@@ -95,3 +95,18 @@ lto = true
 opt-level = "s"
 panic = "unwind"
 strip = true
+
+# Der Datenweg (SSH, SFTP, Laufzeit, Krypto, Prüfsumme) auf Tempo statt Größe optimiert.
+# Der Rest der App bleibt klein. Kostet nur wenige hundert KB.
+[profile.release.package.russh]
+opt-level = 3
+[profile.release.package.russh-sftp]
+opt-level = 3
+[profile.release.package.tokio]
+opt-level = 3
+[profile.release.package.ring]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.bytes]
+opt-level = 3

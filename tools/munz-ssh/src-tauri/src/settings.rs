@@ -25,7 +25,9 @@ pub struct Settings {
     pub copy_on_select: bool,
     pub right_click_paste: bool,
     pub confirm_close_tab: bool,
-    /// Gleichzeitige Verbindungen für Übertragungen (1 bis 8)
+    /// Übertragungen automatisch regeln: Verbindungen nach Tempo (bis 16), Teilung nach Verbindungen
+    pub transfer_auto: bool,
+    /// Gleichzeitige Verbindungen für Übertragungen im manuellen Modus (1 bis 16)
     pub transfer_connections: u32,
     /// Dateien ab dieser Größe (MB) werden aufgeteilt
     pub transfer_split_mb: u32,
@@ -64,6 +66,7 @@ impl Default for Settings {
             copy_on_select: false,
             right_click_paste: true,
             confirm_close_tab: true,
+            transfer_auto: true,
             transfer_connections: 8,
             transfer_split_mb: 64,
             transfer_chunk_mb: 16,
@@ -113,7 +116,7 @@ impl Settings {
         }
         self.terminal_font_size = self.terminal_font_size.clamp(9, 32);
         self.terminal_scrollback = self.terminal_scrollback.clamp(1_000, 200_000);
-        self.transfer_connections = self.transfer_connections.clamp(1, 8);
+        self.transfer_connections = self.transfer_connections.clamp(1, crate::transfer::MAX_CONNS as u32);
         self.status_interval = self.status_interval.clamp(2, 300);
         self.transfer_split_mb = self.transfer_split_mb.clamp(8, 8192);
         self.transfer_chunk_mb = self.transfer_chunk_mb.clamp(4, 1024).min(self.transfer_split_mb);
